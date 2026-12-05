@@ -282,10 +282,15 @@ Dado inválido responde `422 { message, field }`; rota inexistente em `/api`, `4
 ### Pagamento
 ```
 POST  /api/payments/preference   { orderId } → Checkout Pro { initPoint, sandboxInitPoint }
-POST  /api/payments/pix          { orderId, payerCPF, payerEmail? } → { qrCode, qrCodeBase64, pixCopyPaste }
-GET   /api/payments/status/:id   Polling de status do pagamento
-POST  /api/payments/webhook      Webhook IPN (verificação HMAC automática)
+POST  /api/payments/pix          { orderId, payerCPF, payerEmail? } → { paymentId, qrCode, qrCodeBase64, pixCopyPaste, expirationDate, orderId, reused? }
+GET   /api/payments/status/:id   { status, orderId }: status do pedido dono do pagamento
+POST  /api/payments/webhook      Notificação do MP (assinatura x-signature obrigatória)
 ```
+
+Só o dono cobra o pedido, e só enquanto ele espera pagamento (pendente, aguardando
+ou recusado). Pedido de outro cliente → `404`; pedido pago ou cancelado → `409
+{ message, orderStatus }`; pedido pagável com mais de 72h vira cancelado e responde
+`409`. Pix ainda válido é devolvido de novo (`reused: true`), sem cobrança nova.
 
 ---
 
@@ -301,7 +306,8 @@ POST  /api/payments/webhook      Webhook IPN (verificação HMAC automática)
 ### Pix
 1. Usuário seleciona Pix → informa CPF e e-mail → clica "Gerar QR Code"
 2. Backend chama MP Payments API com `payment_method_id: "pix"`
-3. Frontend exibe QR code e faz polling a cada 5s em `/api/payments/status/:id`
+3. Frontend exibe QR code e faz polling a cada 5s em `/api/payments/status/:id`.
+   Se o webhook não chegou, o servidor consulta o MP (no máximo a cada 30 s por pedido)
 4. Ao receber `approved` → navega para `/pagamento/sucesso`
 
 ---

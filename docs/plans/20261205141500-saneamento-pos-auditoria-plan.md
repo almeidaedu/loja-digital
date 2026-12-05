@@ -492,28 +492,66 @@ O `signWebhook` do `test/helpers.mjs` já gera o formato real.
 
 ### Fase 5: Criação de pagamento segura
 
-**Status**: ⬜ Pendente
+**Status**: ✅ Concluída (2026-12-05)
 **Objetivo**: só pedido pagável gera cobrança; o Pix válido é reaproveitado;
 `getStatus` sem IDOR. (S-C4, S-C7, S-I10, S-M10, S-M11)
 **Dependências**: Fase 4.
 
 **Tarefas**:
-- [ ] T501 `server/src/services/payableOrder.js` *(novo)*: `loadPayableOrder(orderId, userId)`
+- [x] T501 `server/src/services/payableOrder.js` *(novo)*: `loadPayableOrder(orderId, userId)`
   → 404 se não for do usuário; pagável com mais de 72h → `transition` para `cancelled`
   e 409 "Pedido expirado"; não pagável → 409 com o status.
-- [ ] T502 `server/src/controllers/paymentController.js` `createPix`: usa T501. Se
+- [x] T502 `server/src/controllers/paymentController.js` `createPix`: usa T501. Se
   `paymentMethod === 'pix'` e `pixExpiration > agora + 60s`, devolve o Pix salvo sem
   chamar o MP. Senão cria com `requestOptions: { idempotencyKey }` determinística e
   `external_reference: order.id` (do banco, nunca do corpo).
-- [ ] T503 Mesmo arquivo `createPreference`: usa T501 e `external_reference: order.id`.
+- [x] T503 Mesmo arquivo `createPreference`: usa T501 e `external_reference: order.id`.
   `statementDescriptor()` só ASCII (`normalize('NFD')`, filtro `[\x20-\x7E]`).
-- [ ] T504 Mesmo arquivo `getStatus`: busca o pedido por `{ paymentId, userId }` → 404
+- [x] T504 Mesmo arquivo `getStatus`: busca o pedido por `{ paymentId, userId }` → 404
   se não achar; responde `{ status: order.status, orderId }` do banco, sem chamar o MP.
   O `PaymentPending.jsx` passa a ler status de pedido na Fase 8. Até lá, o mapa
   antigo (`approved`) continua compatível.
-- [ ] T505 Testes: `server/test/payments.test.js`. Pedido `approved` → 409 e MP não
+- [x] T505 Testes: `server/test/payments.test.mjs`. Pedido `approved` → 409 e MP não
   chamado; Pix válido reaproveitado (MP chamado 1 vez em 2 requisições); pedido de
   outro usuário → 404; status alheio → 404; pedido de 73h → 409 e `cancelled`.
+
+**Execução (2026-12-05)**
+
+- Máquina de estados ganhou o ator `checkout`: gerar cobrança leva `pending` ou
+  `rejected` para `waiting_payment`; achar pedido pagável vencido leva para
+  `cancelled`. Ninguém mais grava `status` fora de `orderStatus.js`.
+- `payableOrder.js`: pedido de outro cliente responde igual a inexistente (404).
+  Expiração de 72h é preguiçosa: sem job, quem tenta pagar é que descobre.
+- `createPix`:
+  - Reaproveita o Pix salvo se o pedido está em `waiting_payment`, o método é Pix e
+    o QR vale por mais de 60 s. A resposta traz `reused: true`.
+  - Chave de idempotência `pix-<pedido>-<paymentId anterior | primeiro>`: reenvio
+    por timeout não duplica; nova tentativa depois de Pix recusado ou vencido tem
+    outra chave.
+  - Gravação condicionada ao status lido. Se o webhook mudou o pedido no meio → 409.
+- `createPreference`: troca de Pix para cartão cancela o Pix pendente no MP (falha
+  aqui só vai ao log) e zera `paymentId` e os campos do Pix.
+- Desvios do plano:
+  - T504: `getStatus` consulta o MP quando o pedido ainda espera pagamento, no
+    máximo uma vez a cada 30 s por pedido, e aplica pelo mesmo `applyPayment` do
+    webhook. Sem isso, um webhook perdido deixava o cliente na tela do QR para
+    sempre. MP fora do ar: responde o status do banco.
+  - Pagamento `cancelled` no MP não cancela mais o pedido. O Pix que vence ou que
+    foi trocado pelo cartão notifica `cancelled`, e antes isso cancelava um pedido
+    que o cliente ainda ia pagar. Agora é ignorado; pedido `in_process` vira
+    `rejected` (volta a ser pagável). Quem cancela é o admin ou a expiração de 72h.
+  - Outro pagamento aprovado para pedido que já não espera pagamento (Pix e cartão
+    pagos) loga `POSSÍVEL PAGAMENTO EM DOBRO` para o lojista estornar.
+  - `Checkout.jsx` mostra a mensagem do servidor também no 409 (antes só no 422).
+- Verificação:
+  - Servidor: 151 testes (`payments` 20). Cliente: 121 testes, lint sem erro, build
+    ok. e2e 9 passando + 3 `fixme`.
+  - Contra o servidor de desenvolvimento, com cliente de teste (apagado depois):
+    Pix para pedido alheio → 404; status de pagamento alheio → 404; pedido
+    `approved` → 409 no Pix e no cartão; pedido de 73h → 409 e vira `cancelled`;
+    Pix do próprio pedido passa da checagem e cai no 500 do MP (token placeholder).
+- **A conferir no sandbox:** reaproveitamento do Pix e cancelamento do Pix ao
+  trocar para cartão com o MP de verdade.
 
 ### Fase 6: Configuração, erros e limites
 
@@ -678,6 +716,25 @@ promete o que as configurações não sustentam. (K-C1, K-C2, K-M31, P-I3)
   sobrou); G5 ganha o e2e; novos G10 (leads com cupom real) e G11 (reserva de
   estoque). Nas decisões vinculantes, registrar que "frontend primeiro" foi revogada
   para dinheiro em 2026-12-05.
+
+## Validação com o Mercado Pago real (pendente)
+
+Decisão do usuário (2026-12-05): seguir sem conta no MP por enquanto. Tudo que fala
+com o MP é testado com o SDK simulado (`vi.spyOn` no protótipo). Quando houver conta
+com credenciais de teste, rodar este roteiro uma vez, no sandbox:
+
+- [ ] `MP_ACCESS_TOKEN`/`MP_PUBLIC_KEY` de teste e `MP_WEBHOOK_SECRET` (painel de
+  desenvolvedor → Webhooks) no `server/.env`.
+- [ ] Túnel (ngrok/cloudflared) para o 3001 e `API_URL` apontando para ele, para o MP
+  alcançar o webhook.
+- [ ] Pix: gerar, pagar com usuário de teste, conferir notificação → `approved` e
+  estoque baixado uma vez.
+- [ ] Checkout Pro com frete: conferir que `transaction_amount + shipping_amount`
+  bate com `totalAmount`. Também parcelado com juros: se os juros entrarem no
+  `transaction_amount`, ajustar `paidCents` em `paymentNotification.js`.
+- [ ] Pagamento recusado e depois aprovado no mesmo pedido (Fases 5 e 8).
+- [ ] Estorno pelo painel do MP → `refunded`.
+- [ ] Botão "Simular notificação" do painel do MP → 200 com assinatura válida.
 
 ## Checklist mestre
 

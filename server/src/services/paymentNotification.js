@@ -70,11 +70,26 @@ async function applyPayment(payment) {
   let target = MP_TO_ORDER[payment.status];
   if (!target) return { outcome: 'status-desconhecido', orderId, reason: payment.status };
 
+  // Pagamento cancelado ou vencido no MP (Pix que expirou, Pix trocado por cartão)
+  // não cancela o pedido: ele continua pagável e expira pela regra de 72h do
+  // checkout. Só o pedido "em análise" volta a ser pagável, como recusado.
+  if (target === 'cancelled') {
+    if (order.status !== 'in_process') return { outcome: 'ignorado', orderId, status: order.status };
+    target = 'rejected';
+  }
+
   // Notificação de um pagamento que não é mais o do pedido (o cliente gerou outro
   // Pix depois): ignora, a não ser que ela aprove um pedido ainda pagável.
   const isCurrent = !order.paymentId || order.paymentId === paymentId;
   const approvesPayable = target === 'approved' && PAYABLE.includes(order.status);
-  if (!isCurrent && !approvesPayable) return { outcome: 'pagamento-antigo', orderId };
+  if (!isCurrent && !approvesPayable) {
+    // Outro pagamento aprovado para um pedido que já não espera pagamento: o
+    // cliente pagou duas vezes (ex.: Pix e cartão). O lojista precisa estornar.
+    if (target === 'approved') {
+      console.warn(`[webhook] POSSÍVEL PAGAMENTO EM DOBRO: pagamento ${paymentId} aprovado para o pedido ${orderId}, que está em "${order.status}" com o pagamento ${order.paymentId}.`);
+    }
+    return { outcome: 'pagamento-antigo', orderId };
+  }
 
   const data = { paymentId };
   let reason;

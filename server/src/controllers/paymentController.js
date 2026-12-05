@@ -4,12 +4,21 @@ const prisma = require('../config/database');
 const { getSettings } = require('../services/settings');
 const { verifyMpSignature } = require('../utils/mpSignatureVerify');
 const { applyPayment } = require('../services/paymentNotification');
+const { loadPayableOrder, PaymentRefused } = require('../services/payableOrder');
+const { transition } = require('../services/orderStatus');
 
-// Nome que aparece na fatura do cartão. Vinha cravado como 'CAMPO CHEIO'; agora é
-// a marca configurada no painel. O MP aceita até 22 caracteres.
+// Nome que aparece na fatura do cartão: a marca configurada no painel. O MP
+// aceita até 22 caracteres ASCII; acento ou emoji na marca derrubava a cobrança.
 async function statementDescriptor() {
   const { brand } = await getSettings();
-  return brand.name.toUpperCase().slice(0, 22);
+  const ascii = brand.name
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+  return ascii.slice(0, 22) || 'LOJA';
 }
 
 // Endereço do webhook. `source_news=webhooks`: só notificações assinadas, sem o
@@ -17,23 +26,39 @@ async function statementDescriptor() {
 const notificationUrl = () =>
   `${process.env.API_URL || `http://localhost:${process.env.PORT || 3001}`}/api/payments/webhook?source_news=webhooks`;
 
+// Recusa de `loadPayableOrder` (404 / 409) no formato da API.
+function refuse(res, err) {
+  return res.status(err.status).json({ message: err.message, ...err.extra });
+}
+
+// Pix ainda válido por pelo menos este tempo é devolvido de novo, sem criar outro.
+const PIX_REUSE_MARGIN_MS = 60 * 1000;
+
+const pixResponse = (order) => ({
+  paymentId: order.paymentId,
+  qrCode: order.pixQrCode,
+  qrCodeBase64: order.pixQrCodeBase64,
+  pixCopyPaste: order.pixQrCode,
+  expirationDate: order.pixExpiration?.toISOString() ?? null,
+  orderId: order.id,
+});
+
 async function createPreference(req, res, next) {
   try {
-    const { orderId } = req.body;
-
-    const order = await prisma.order.findFirst({
-      where: { id: orderId, userId: req.user.id },
-      include: {
-        user: { select: { name: true, email: true } },
-        items: true,
-      },
+    const order = await loadPayableOrder(req.body.orderId, req.user.id, {
+      include: { user: { select: { name: true, email: true } }, items: true },
     });
 
-    if (!order) return res.status(404).json({ message: 'Pedido não encontrado.' });
+    // Trocou de Pix para cartão: o Pix pendente é cancelado no MP, para o cliente
+    // não pagar os dois. Falha aqui não impede o cartão (o Pix vence sozinho), mas
+    // fica no log.
+    if (order.paymentMethod === 'pix' && order.paymentId) {
+      await new Payment(mpClient).cancel({ id: order.paymentId }).catch((err) => {
+        console.warn(`[pagamento] não cancelou o Pix ${order.paymentId} do pedido ${order.id}:`, err.message);
+      });
+    }
 
-    const preference = new Preference(mpClient);
-    const descriptor = await statementDescriptor();
-    const response = await preference.create({
+    const response = await new Preference(mpClient).create({
       body: {
         items: order.items.map((i) => ({
           title: i.productName,
@@ -54,15 +79,25 @@ async function createPreference(req, res, next) {
           pending: `${process.env.CLIENT_URL}/pagamento/pendente`,
         },
         auto_return: 'approved',
-        external_reference: orderId,
-        statement_descriptor: descriptor,
+        // Sempre o id do banco, nunca o do corpo da requisição.
+        external_reference: order.id,
+        statement_descriptor: await statementDescriptor(),
         notification_url: notificationUrl(),
       },
     });
 
+    // `paymentId` zerado: o Pix antigo deixa de ser "o pagamento do pedido", e a
+    // notificação de cancelamento dele não cancela o pedido.
     await prisma.order.update({
-      where: { id: orderId },
-      data: { mpPreferenceId: response.id, paymentMethod: 'checkout_pro' },
+      where: { id: order.id },
+      data: {
+        mpPreferenceId: response.id,
+        paymentMethod: 'checkout_pro',
+        paymentId: null,
+        pixQrCode: null,
+        pixQrCodeBase64: null,
+        pixExpiration: null,
+      },
     });
 
     res.json({
@@ -71,23 +106,30 @@ async function createPreference(req, res, next) {
       sandboxInitPoint: response.sandbox_init_point,
     });
   } catch (err) {
+    if (err instanceof PaymentRefused) return refuse(res, err);
     next(err);
   }
 }
 
 async function createPix(req, res, next) {
   try {
-    const { orderId, payerEmail, payerCPF } = req.body;
+    const { payerEmail, payerCPF } = req.body;
+    const order = await loadPayableOrder(req.body.orderId, req.user.id);
 
-    const order = await prisma.order.findFirst({
-      where: { id: orderId, userId: req.user.id },
-    });
+    // Pix gerado e ainda válido: devolve o mesmo, sem cobrança nova no MP.
+    const pixStillValid =
+      order.status === 'waiting_payment' &&
+      order.paymentMethod === 'pix' &&
+      order.pixQrCode &&
+      order.pixExpiration?.getTime() > Date.now() + PIX_REUSE_MARGIN_MS;
+    if (pixStillValid) return res.json({ ...pixResponse(order), reused: true });
 
-    if (!order) return res.status(404).json({ message: 'Pedido não encontrado.' });
+    // Mesma chave para a mesma tentativa: um reenvio por timeout de rede não cria
+    // um segundo Pix. Nova tentativa (depois de um Pix recusado ou vencido) tem
+    // outra chave, porque o `paymentId` anterior entra nela.
+    const idempotencyKey = `pix-${order.id}-${order.paymentId ?? 'primeiro'}`;
 
-    const payment = new Payment(mpClient);
-    const descriptor = await statementDescriptor();
-    const response = await payment.create({
+    const response = await new Payment(mpClient).create({
       body: {
         transaction_amount: parseFloat(order.totalAmount),
         payment_method_id: 'pix',
@@ -95,51 +137,70 @@ async function createPix(req, res, next) {
           email: payerEmail || req.user.email,
           identification: { type: 'CPF', number: payerCPF.replace(/\D/g, '') },
         },
-        external_reference: orderId,
-        statement_descriptor: descriptor,
-        // Sem isto, o Pix só notificava se o webhook estivesse configurado no painel do MP.
+        external_reference: order.id,
         notification_url: notificationUrl(),
       },
+      requestOptions: { idempotencyKey },
     });
 
     const txData = response.point_of_interaction?.transaction_data;
+    const data = {
+      paymentId: String(response.id),
+      paymentMethod: 'pix',
+      mpPreferenceId: null,
+      pixQrCode: txData?.qr_code ?? null,
+      pixQrCodeBase64: txData?.qr_code_base64 ?? null,
+      pixExpiration: txData?.expiration_date ? new Date(txData.expiration_date) : null,
+    };
 
-    await prisma.order.update({
-      where: { id: orderId },
-      data: {
-        paymentId: String(response.id),
-        paymentMethod: 'pix',
-        status: 'waiting_payment',
-        pixQrCode: txData?.qr_code ?? null,
-        pixQrCodeBase64: txData?.qr_code_base64 ?? null,
-        pixExpiration: txData?.expiration_date ? new Date(txData.expiration_date) : null,
-      },
-    });
+    const saved = order.status === 'waiting_payment'
+      ? (await prisma.order.updateMany({ where: { id: order.id, status: 'waiting_payment' }, data })).count === 1
+      : await transition(prisma, order.id, order.status, 'waiting_payment', data);
+    if (!saved) {
+      // O webhook mudou o pedido entre a leitura e a gravação (ex.: aprovou o
+      // pagamento anterior). O Pix novo fica sem dono no MP e vence sozinho.
+      console.warn(`[pagamento] pedido ${order.id} mudou durante a criação do Pix ${response.id}.`);
+      return res.status(409).json({ message: 'O pedido mudou enquanto o Pix era gerado. Confira em Meus Pedidos.' });
+    }
 
-    res.json({
-      paymentId: response.id,
-      qrCode: txData?.qr_code,
-      qrCodeBase64: txData?.qr_code_base64,
-      pixCopyPaste: txData?.qr_code,
-      expirationDate: txData?.expiration_date,
-      orderId,
-    });
+    res.json(pixResponse({ ...order, ...data }));
   } catch (err) {
+    if (err instanceof PaymentRefused) return refuse(res, err);
     next(err);
   }
 }
 
+// Consulta do MP no `getStatus`: no máximo uma a cada 30 s por pedido. O front
+// pergunta a cada 5 s; o MP só é consultado quando o webhook ainda não chegou.
+const RECHECK_EVERY_MS = 30 * 1000;
+const lastRecheck = new Map();
+const AWAITING = ['waiting_payment', 'in_process'];
+
 async function getStatus(req, res, next) {
   try {
-    const payment = new Payment(mpClient);
-    const response = await payment.get({ id: req.params.paymentId });
-
-    const order = await prisma.order.findFirst({
-      where: { paymentId: String(req.params.paymentId) },
-      select: { id: true },
+    const { paymentId } = req.params;
+    // Só o pagamento do próprio cliente (antes qualquer um consultava qualquer
+    // pagamento da loja e recebia o id do pedido, S-I10).
+    let order = await prisma.order.findFirst({
+      where: { paymentId, userId: req.user.id },
+      select: { id: true, status: true },
     });
+    if (!order) return res.status(404).json({ message: 'Pagamento não encontrado.' });
 
-    res.json({ status: response.status, orderId: order?.id ?? null });
+    const due = Date.now() - (lastRecheck.get(order.id) ?? 0) >= RECHECK_EVERY_MS;
+    if (AWAITING.includes(order.status) && due) {
+      lastRecheck.set(order.id, Date.now());
+      try {
+        // Mesmo caminho do webhook: mesmas regras de status, valor e estoque.
+        await applyPayment(await new Payment(mpClient).get({ id: paymentId }));
+        order = await prisma.order.findUnique({ where: { id: order.id }, select: { id: true, status: true } });
+      } catch (err) {
+        console.warn(`[pagamento] consulta ao MP do pagamento ${paymentId} falhou:`, err.message);
+      }
+    }
+
+    if (!AWAITING.includes(order.status)) lastRecheck.delete(order.id);
+    res.json({ status: order.status, orderId: order.id });
   } catch (err) {
     next(err);
   }

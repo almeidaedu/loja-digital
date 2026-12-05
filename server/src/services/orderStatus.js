@@ -20,18 +20,30 @@ const PAYABLE = ['pending', 'waiting_payment', 'rejected'];
 // Dinheiro recebido e mantido: entra na receita.
 const PAID = ['approved', 'shipped', 'delivered'];
 
-// Para onde o pagamento leva um pedido que ainda espera pagamento.
-const FROM_PAYMENT = ['waiting_payment', 'in_process', 'approved', 'rejected', 'cancelled', 'stock_review'];
+// Para onde o pagamento leva um pedido que ainda espera pagamento. Não inclui
+// `cancelled`: pagamento cancelado no MP não cancela o pedido (ver
+// `paymentNotification.js`); quem cancela é o admin ou a expiração de 72h.
+const FROM_PAYMENT = ['waiting_payment', 'in_process', 'approved', 'rejected', 'stock_review'];
 const REVERSALS = ['refunded', 'charged_back'];
 
 // `admin`: o que o lojista pode fazer no painel. Nunca aprova sem pagamento.
 // `webhook`: o que uma notificação do Mercado Pago pode fazer. Nunca tira um
 // pedido pago de pago, a não ser por estorno ou contestação.
+// `checkout`: o servidor ao gerar uma cobrança (→ aguardando) ou ao achar um
+// pedido pagável vencido (→ cancelado).
 const TRANSITIONS = {
-  pending: { admin: ['cancelled'], webhook: FROM_PAYMENT },
-  waiting_payment: { admin: ['cancelled'], webhook: FROM_PAYMENT.filter((s) => s !== 'waiting_payment') },
-  rejected: { admin: ['cancelled'], webhook: FROM_PAYMENT.filter((s) => s !== 'rejected') },
-  in_process: { admin: [], webhook: ['approved', 'rejected', 'cancelled', 'stock_review'] },
+  pending: { admin: ['cancelled'], webhook: FROM_PAYMENT, checkout: ['waiting_payment', 'cancelled'] },
+  waiting_payment: {
+    admin: ['cancelled'],
+    webhook: FROM_PAYMENT.filter((s) => s !== 'waiting_payment'),
+    checkout: ['cancelled'],
+  },
+  rejected: {
+    admin: ['cancelled'],
+    webhook: FROM_PAYMENT.filter((s) => s !== 'rejected'),
+    checkout: ['waiting_payment', 'cancelled'],
+  },
+  in_process: { admin: [], webhook: ['approved', 'rejected', 'stock_review'] },
   approved: { admin: ['shipped', 'refunded'], webhook: REVERSALS },
   shipped: { admin: ['delivered', 'refunded'], webhook: REVERSALS },
   delivered: { admin: ['refunded'], webhook: REVERSALS },

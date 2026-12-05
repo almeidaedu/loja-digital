@@ -8,10 +8,11 @@ import { formatCurrency } from '../../utils/formatCurrency';
 import { LockIcon, BoltIcon } from '../../components/ui/Icons';
 import './Checkout.css';
 
-// Dado recusado pelo servidor (422: CEP, UF, CPF...) tem mensagem própria, que
-// diz o que corrigir. Qualquer outra falha fica com a mensagem genérica.
+// Recusa com mensagem própria do servidor: dado inválido (422: CEP, UF, CPF...) ou
+// pedido que não aceita mais pagamento (409: pago, cancelado, expirado). Qualquer
+// outra falha fica com a mensagem genérica.
 const validationMessage = (err) =>
-  err.response?.status === 422 ? err.response.data?.message : undefined;
+  [409, 422].includes(err.response?.status) ? err.response.data?.message : undefined;
 
 const INITIAL_ADDRESS = {
   cep: '',
