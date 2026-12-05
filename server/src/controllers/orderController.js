@@ -2,7 +2,7 @@ const prisma = require('../config/database');
 const { getSettings } = require('../services/settings');
 const { computeOrderTotals } = require('../services/shipping');
 
-const VALID_STATUSES = ['pending', 'waiting_payment', 'approved', 'in_process', 'rejected', 'cancelled', 'shipped', 'delivered'];
+const { PAID, canTransition, nextStatuses, transition } = require('../services/orderStatus');
 
 async function createOrder(req, res, next) {
   try {
@@ -123,10 +123,12 @@ async function adminGetAll(req, res, next) {
       prisma.order.count({ where }),
     ]);
 
+    // `nextStatuses`: as opções que o painel pode oferecer para este pedido.
     const result = orders.map(({ user, ...o }) => ({
       ...o,
       customerName: user.name,
       customerEmail: user.email,
+      nextStatuses: nextStatuses(o.status, 'admin'),
     }));
 
     res.json({ orders: result, total, page, limit });
@@ -141,9 +143,9 @@ async function getStats(req, res, next) {
       prisma.order.count(),
       prisma.order.aggregate({
         _sum: { totalAmount: true },
-        where: { status: { in: ['approved', 'delivered'] } },
+        where: { status: { in: PAID } },
       }),
-      prisma.order.count({ where: { status: { in: ['pending', 'waiting_payment'] } } }),
+      prisma.order.count({ where: { status: { in: ['pending', 'waiting_payment', 'in_process'] } } }),
       prisma.order.count({ where: { status: 'delivered' } }),
     ]);
 
@@ -161,17 +163,28 @@ async function getStats(req, res, next) {
 async function updateStatus(req, res, next) {
   try {
     // `status` e `id` validados em `adminRoutes.js`.
-    const { count } = await prisma.order.updateMany({
-      where: { id: req.params.id },
-      data: { status: req.body.status },
-    });
-    if (count === 0) return res.status(404).json({ message: 'Pedido não encontrado.' });
+    const { id } = req.params;
+    const to = req.body.status;
 
-    const order = await prisma.order.findUnique({ where: { id: req.params.id } });
-    res.json({ order });
+    const current = await prisma.order.findUnique({ where: { id }, select: { status: true } });
+    if (!current) return res.status(404).json({ message: 'Pedido não encontrado.' });
+    if (!canTransition(current.status, to, 'admin')) {
+      return res.status(409).json({
+        message: `Não é possível mudar de "${current.status}" para "${to}".`,
+        allowed: nextStatuses(current.status, 'admin'),
+      });
+    }
+
+    // Condicionado ao status lido: se o webhook mudou o pedido nesse meio-tempo, 409.
+    if (!(await transition(prisma, id, current.status, to))) {
+      return res.status(409).json({ message: 'O pedido mudou enquanto você editava. Recarregue a lista.' });
+    }
+
+    const order = await prisma.order.findUnique({ where: { id } });
+    res.json({ order: { ...order, nextStatuses: nextStatuses(order.status, 'admin') } });
   } catch (err) {
     next(err);
   }
 }
 
-module.exports = { createOrder, getMyOrders, getOneOrder, adminGetAll, getStats, updateStatus, VALID_STATUSES };
+module.exports = { createOrder, getMyOrders, getOneOrder, adminGetAll, getStats, updateStatus };

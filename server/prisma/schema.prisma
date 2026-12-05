@@ -13,8 +13,8 @@ model User {
   email     String     @unique @db.VarChar(255)
   password  String     @db.VarChar(255)
   role      String     @default("customer") @db.VarChar(20)
-  createdAt DateTime   @default(now()) @db.Timestamptz @map("created_at")
-  updatedAt DateTime   @updatedAt @db.Timestamptz @map("updated_at")
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz
   orders    Order[]
   cartItems CartItem[]
 
@@ -25,9 +25,9 @@ model Category {
   id        Int       @id @default(autoincrement())
   name      String    @db.VarChar(100)
   slug      String    @unique @db.VarChar(100)
-  flagEmoji String?   @db.VarChar(10) @map("flag_emoji")
+  flagEmoji String?   @map("flag_emoji") @db.VarChar(10)
   sortOrder Int       @default(0) @map("sort_order")
-  createdAt DateTime  @default(now()) @db.Timestamptz @map("created_at")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
   products  Product[]
 
   @@map("categories")
@@ -40,72 +40,95 @@ model Product {
   slug          String      @unique @db.VarChar(255)
   description   String?     @db.Text
   price         Decimal     @db.Decimal(10, 2)
-  originalPrice Decimal?    @db.Decimal(10, 2) @map("original_price")
+  originalPrice Decimal?    @map("original_price") @db.Decimal(10, 2)
   stock         Int         @default(0)
-  imageUrl      String?     @db.VarChar(500) @map("image_url")
+  imageUrl      String?     @map("image_url") @db.VarChar(500)
   badge         String?     @db.VarChar(30)
   rating        Decimal     @default(5.00) @db.Decimal(3, 2)
   reviewCount   Int         @default(0) @map("review_count")
   active        Boolean     @default(true)
   featured      Boolean     @default(false)
-  createdAt     DateTime    @default(now()) @db.Timestamptz @map("created_at")
-  updatedAt     DateTime    @updatedAt @db.Timestamptz @map("updated_at")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz
   category      Category?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   orderItems    OrderItem[]
   cartItems     CartItem[]
 
+  @@index([categoryId])
   @@map("products")
 }
 
+// Status do pedido. Quem pode levar de um para outro (admin ou webhook do Mercado
+// Pago) está em `src/services/orderStatus.js`.
+enum OrderStatus {
+  pending
+  waiting_payment
+  in_process
+  approved
+  rejected
+  cancelled
+  shipped
+  delivered
+  refunded
+  charged_back
+  // Pago, mas com problema (estoque ou valor): o admin decide.
+  stock_review
+}
+
 model Order {
-  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId            String     @db.Uuid @map("user_id")
-  status            String     @default("pending") @db.VarChar(30)
+  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String      @map("user_id") @db.Uuid
+  status            OrderStatus @default(pending)
   // Frete calculado no servidor a partir das configurações da loja, no momento
-  // do pedido. totalAmount = subtotal + shippingCost.
-  subtotal          Decimal    @db.Decimal(10, 2)
-  shippingCost      Decimal    @default(0) @db.Decimal(10, 2) @map("shipping_cost")
-  totalAmount       Decimal    @db.Decimal(10, 2) @map("total_amount")
-  paymentMethod     String?    @db.VarChar(30) @map("payment_method")
-  paymentId         String?    @db.VarChar(100) @map("payment_id")
-  mpPreferenceId    String?    @db.VarChar(100) @map("mp_preference_id")
-  mpMerchantOrderId String?    @db.VarChar(100) @map("mp_merchant_order_id")
-  pixQrCode         String?    @db.Text @map("pix_qr_code")
-  pixQrCodeBase64   String?    @db.Text @map("pix_qr_code_base64")
-  pixExpiration     DateTime?  @db.Timestamptz @map("pix_expiration")
-  shippingAddress   Json?      @map("shipping_address")
-  createdAt         DateTime   @default(now()) @db.Timestamptz @map("created_at")
-  updatedAt         DateTime   @updatedAt @db.Timestamptz @map("updated_at")
-  user              User       @relation(fields: [userId], references: [id])
+  // do pedido. totalAmount = subtotal + shippingCost - discount.
+  subtotal          Decimal     @db.Decimal(10, 2)
+  shippingCost      Decimal     @default(0) @map("shipping_cost") @db.Decimal(10, 2)
+  // Desconto do meio de pagamento (Pix), gravado ao cobrar. totalAmount = subtotal + shippingCost - discount.
+  discount          Decimal     @default(0) @db.Decimal(10, 2)
+  totalAmount       Decimal     @map("total_amount") @db.Decimal(10, 2)
+  paymentMethod     String?     @map("payment_method") @db.VarChar(30)
+  paymentId         String?     @unique @map("payment_id") @db.VarChar(100)
+  mpPreferenceId    String?     @map("mp_preference_id") @db.VarChar(100)
+  mpMerchantOrderId String?     @map("mp_merchant_order_id") @db.VarChar(100)
+  pixQrCode         String?     @map("pix_qr_code") @db.Text
+  pixQrCodeBase64   String?     @map("pix_qr_code_base64") @db.Text
+  pixExpiration     DateTime?   @map("pix_expiration") @db.Timestamptz
+  shippingAddress   Json?       @map("shipping_address")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+  user              User        @relation(fields: [userId], references: [id])
   items             OrderItem[]
 
+  @@index([userId])
+  @@index([status, createdAt])
   @@map("orders")
 }
 
 model OrderItem {
   id           Int      @id @default(autoincrement())
-  orderId      String   @db.Uuid @map("order_id")
+  orderId      String   @map("order_id") @db.Uuid
   productId    Int?     @map("product_id")
-  productName  String   @db.VarChar(255) @map("product_name")
-  productImage String?  @db.VarChar(500) @map("product_image")
-  unitPrice    Decimal  @db.Decimal(10, 2) @map("unit_price")
+  productName  String   @map("product_name") @db.VarChar(255)
+  productImage String?  @map("product_image") @db.VarChar(500)
+  unitPrice    Decimal  @map("unit_price") @db.Decimal(10, 2)
   quantity     Int
   size         String?  @db.VarChar(10)
-  createdAt    DateTime @default(now()) @db.Timestamptz @map("created_at")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
   order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product      Product? @relation(fields: [productId], references: [id])
 
+  @@index([orderId])
   @@map("order_items")
 }
 
 model CartItem {
   id        Int      @id @default(autoincrement())
-  userId    String   @db.Uuid @map("user_id")
+  userId    String   @map("user_id") @db.Uuid
   productId Int      @map("product_id")
   quantity  Int      @default(1)
   size      String?  @db.VarChar(10)
-  createdAt DateTime @default(now()) @db.Timestamptz @map("created_at")
-  updatedAt DateTime @updatedAt @db.Timestamptz @map("updated_at")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
 
@@ -120,7 +143,7 @@ model CartItem {
 model StoreSettings {
   id        Int      @id @default(1)
   data      Json
-  updatedAt DateTime @updatedAt @db.Timestamptz @map("updated_at")
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   @@map("store_settings")
 }

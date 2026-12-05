@@ -2,27 +2,8 @@ import { useEffect, useState } from 'react';
 import { orderService } from '../../services/orderService';
 import { formatCurrency } from '../../utils/formatCurrency';
 import { ShirtIcon, PackageIcon } from '../../components/ui/Icons';
+import StatusBadge from '../../components/ui/StatusBadge/StatusBadge';
 import './Orders.css';
-
-const STATUS_LABELS = {
-  approved: 'Aprovado',
-  pending: 'Pendente',
-  waiting_payment: 'Aguardando Pagamento',
-  in_process: 'Em Processamento',
-  rejected: 'Rejeitado',
-  cancelled: 'Cancelado',
-  shipped: 'Enviado',
-  delivered: 'Entregue',
-};
-
-function statusClass(status) {
-  if (status === 'approved' || status === 'delivered') return 'badge--green';
-  if (status === 'pending' || status === 'waiting_payment' || status === 'in_process')
-    return 'badge--yellow';
-  if (status === 'rejected' || status === 'cancelled') return 'badge--red';
-  if (status === 'shipped') return 'badge--blue';
-  return 'badge--gray';
-}
 
 export default function Orders() {
   const [orders, setOrders] = useState([]);
@@ -85,9 +66,7 @@ export default function Orders() {
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                <span className={`order-status badge ${statusClass(order.status)}`}>
-                  {STATUS_LABELS[order.status] ?? order.status}
-                </span>
+                <StatusBadge status={order.status} className="order-status" />
                 <div>
                   <div className="order-items-count">
                     {order.items?.length ?? 0} ite{order.items?.length === 1 ? 'm' : 'ns'}

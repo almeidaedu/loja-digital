@@ -1,6 +1,7 @@
 const express = require('express');
 const { body, param, query } = require('express-validator');
-const { adminGetAll, getStats, updateStatus, VALID_STATUSES } = require('../controllers/orderController');
+const { adminGetAll, getStats, updateStatus } = require('../controllers/orderController');
+const { STATUSES } = require('../services/orderStatus');
 const authMiddleware = require('../middleware/auth');
 const adminOnly = require('../middleware/adminOnly');
 const { validate } = require('../middleware/validate');
@@ -14,7 +15,7 @@ router.get(
   '/orders',
   authMiddleware,
   adminOnly,
-  query('status').optional().isIn(VALID_STATUSES).withMessage('Status inválido.'),
+  query('status').optional().isIn(STATUSES).withMessage('Status inválido.'),
   query('page').optional().isInt({ min: 1 }).withMessage('Página inválida.').toInt(),
   query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('Limite: de 1 a 100.').toInt(),
   validate,
@@ -26,7 +27,7 @@ router.put(
   authMiddleware,
   adminOnly,
   param('id').isUUID().withMessage('Pedido inválido.'),
-  body('status').isIn(VALID_STATUSES).withMessage('Status inválido.'),
+  body('status').isIn(STATUSES).withMessage('Status inválido.'),
   validate,
   updateStatus
 );

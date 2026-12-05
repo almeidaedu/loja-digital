@@ -351,7 +351,7 @@ lugar só e funcionam. (S-C1, S-C6, S-C7, S-I7, S-I11, S-M2 a S-M4, S-M9, S-M18,
 
 ### Fase 3: Enum de status e máquina de estados
 
-**Status**: ⬜ Pendente
+**Status**: ✅ Concluída (2026-12-05)
 **Objetivo**: uma fonte única de status e de transições, garantida no banco.
 (S-I8, S-I9, S-I18, S-I19, S-C3, G3)
 **Dependências**: Fase 2.
@@ -361,25 +361,61 @@ lugar só e funcionam. (S-C1, S-C6, S-C7, S-I7, S-I11, S-M2 a S-M4, S-M9, S-M18,
   desenvolvimento. **Resultado (2026-12-05): só `delivered` × 1.** Nenhum valor fora do
   enum; a migration não precisa de `UPDATE` de conversão, só do `USING status::"OrderStatus"`.
   Reconsultar logo antes de gerar a migration, caso surjam pedidos novos.
-- [ ] T302 `server/prisma/schema.prisma`: `enum OrderStatus { pending waiting_payment in_process approved rejected cancelled shipped delivered refunded charged_back stock_review }`;
+- [x] T302 `server/prisma/schema.prisma`: `enum OrderStatus { pending waiting_payment in_process approved rejected cancelled shipped delivered refunded charged_back stock_review }`;
   `Order.status OrderStatus @default(pending)`; `Order.discount Decimal @default(0) @db.Decimal(10,2)`;
   `@@index([userId])`, `@@index([status, createdAt])`, `paymentId @unique`;
   `OrderItem @@index([orderId])`; `Product @@index([categoryId])`.
-- [ ] T303 Migration `--create-only` editada à mão: `UPDATE` dos valores legados antes
+- [x] T303 Migration `--create-only` editada à mão: `UPDATE` dos valores legados antes
   do `ALTER TYPE`; `CHECK (quantity > 0)` em `cart_items` e `order_items`;
   `CHECK (stock >= 0)` em `products`. Aplicar no `loja_test`; mostrar o SQL ao
   usuário e aplicar no desenvolvimento depois do ok.
-- [ ] T304 `server/src/services/orderStatus.js` *(novo)*: `STATUSES`, `PAYABLE`, `PAID`
+- [x] T304 `server/src/services/orderStatus.js` *(novo)*: `STATUSES`, `PAYABLE`, `PAID`
   (`approved`, `shipped`, `delivered`), `canTransition(from, to, actor)` com `actor`
   `'webhook' | 'admin'`, e `transition(tx, orderId, from, to)` →
   `tx.order.updateMany({ where: { id, status: from }, data: { status: to } })`,
   devolvendo `count === 1`.
-- [ ] T305 `server/src/controllers/orderController.js`: `updateStatus` usa
+- [x] T305 `server/src/controllers/orderController.js`: `updateStatus` usa
   `canTransition(..., 'admin')` → 409 se inválida, 404 se não existir; `getStats`
   soma `PAID`. Remove `VALID_STATUSES`. `adminRoutes` valida contra `STATUSES`.
-- [ ] T306 `client/src/constants/orderStatus.js`: os três status novos com rótulo e tom.
-- [ ] T307 Testes: `server/test/orderStatus.test.js` (tabela de transições e
+- [x] T306 `client/src/constants/orderStatus.js`: os três status novos com rótulo e tom.
+- [x] T307 Testes: `server/test/orderStatus.test.js` (tabela de transições e
   `updateStatus` 409 para `delivered → pending`).
+
+**Execução (2026-12-05)**
+- Migration `20261205160000_order_status_enum_and_indexes`, editada à mão: o Prisma
+  gerava `DROP COLUMN status` + `ADD COLUMN`, que zeraria o status de todo pedido.
+  Virou `ALTER COLUMN ... TYPE "OrderStatus" USING status::"OrderStatus"`. Testada no
+  `loja_test` com pedidos legados em texto (`delivered`, `approved`, `waiting_payment`
+  preservados). Aplicada no desenvolvimento com o ok do usuário; o pedido existente
+  continua `delivered`.
+- `prisma migrate dev` não roda em terminal não interativo: o SQL saiu de
+  `prisma migrate diff --from-schema-datasource` contra o `loja_test`.
+- `prisma generate` falha com EPERM (DLL do engine) enquanto o servidor de
+  desenvolvimento está no ar: o usuário para o back-end para gerar.
+- `orderStatus.js` tem `TRANSITIONS[from][actor]` para `admin` e `webhook`, mais
+  `nextStatuses(from, actor)`. Mesmo status não é transição.
+  - Admin: cancela pedido não pago, envia, entrega, estorna e resolve `stock_review`.
+    Não aprova nada à mão.
+  - Webhook: leva pedido pagável a qualquer resultado do pagamento. Só tira de pago
+    por `refunded`/`charged_back`. Pagamento que chega com o pedido já cancelado vai
+    para `stock_review`.
+- `GET /api/admin/orders` e o `PUT .../status` devolvem `nextStatuses`. O select do
+  painel oferece só o status atual e esses, e fica desabilitado quando não há
+  nenhum. 409 vira toast com a mensagem do servidor (antes era `alert`).
+- `getStats`: receita = `PAID` (antes ignorava `shipped`); "Pendentes" inclui
+  `in_process`.
+- Cliente: `constants/orderStatus.js` ganhou `refunded` (Estornado), `charged_back`
+  (Contestado) e `stock_review` (Em revisão). `AdminOrders`, `AdminDashboard` e
+  `Orders` trocaram os mapas próprios pelo `StatusBadge`. Adiantado do refactor
+  (Fases 14/15), só no necessário para os status novos aparecerem. O CSS de badge
+  duplicado continua para o refactor.
+- Verificação: servidor 101 testes (`orderStatus` 31); cliente lint 0 erros / 16
+  warnings, 121 testes (`AdminOrders.test.jsx` 4), build ok; e2e 9 passando + 3
+  `fixme`. O teste de Pedidos confere que o pedido sem pagamento só oferece
+  Pendente/Cancelado.
+- Até a Fase 4: com `CHECK (stock >= 0)`, o webhook atual falha (em vez de deixar o
+  estoque negativo) se aprovar produto sem estoque. Hoje ele já recusa toda
+  notificação real (S-C8), e a Fase 4 o reescreve.
 
 ### Fase 4: Webhook fail-closed e idempotente
 
@@ -619,7 +655,7 @@ promete o que as configurações não sustentam. (K-C1, K-C2, K-M31, P-I3)
 - [x] Fase 1 — Repositório honesto
 - [x] Fase 1b — Upload de fotos de produto
 - [x] Fase 2 — Borda da API
-- [ ] Fase 3 — Enum e máquina de estados
+- [x] Fase 3 — Enum e máquina de estados
 - [ ] Fase 4 — Webhook
 - [ ] Fase 5 — Criação de pagamento
 - [ ] Fase 6 — Configuração, erros e limites

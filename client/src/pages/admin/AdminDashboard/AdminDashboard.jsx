@@ -2,26 +2,8 @@ import { useEffect, useState } from 'react';
 import api from '../../../services/api';
 import { formatCurrency } from '../../../utils/formatCurrency';
 import { PackageIcon, PaymentsIcon, CheckCircleIcon } from '../../../components/ui/Icons';
+import StatusBadge from '../../../components/ui/StatusBadge/StatusBadge';
 import './AdminDashboard.css';
-
-const STATUS_LABELS = {
-  approved: 'Aprovado',
-  pending: 'Pendente',
-  waiting_payment: 'Aguardando',
-  in_process: 'Em processo',
-  rejected: 'Rejeitado',
-  cancelled: 'Cancelado',
-  shipped: 'Enviado',
-  delivered: 'Entregue',
-};
-
-function statusClass(status) {
-  if (status === 'approved' || status === 'delivered') return 'badge--green';
-  if (['pending', 'waiting_payment', 'in_process'].includes(status)) return 'badge--yellow';
-  if (['rejected', 'cancelled'].includes(status)) return 'badge--red';
-  if (status === 'shipped') return 'badge--blue';
-  return 'badge--gray';
-}
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState(null);
@@ -100,9 +82,7 @@ export default function AdminDashboard() {
                     <td>{order.customerName ?? '—'}</td>
                     <td>{formatCurrency(parseFloat(order.totalAmount ?? 0))}</td>
                     <td>
-                      <span className={`badge ${statusClass(order.status)}`}>
-                        {STATUS_LABELS[order.status] ?? order.status}
-                      </span>
+                      <StatusBadge status={order.status} />
                     </td>
                     <td>{formatDate(order.createdAt)}</td>
                   </tr>

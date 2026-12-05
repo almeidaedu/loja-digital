@@ -87,9 +87,18 @@ Os comandos deste projeto, em `client/`:
   portas 3001/5173 nem no banco de desenvolvimento. Screenshots em `e2e/results/`
   (ver com o Read). Fluxo quebrado conhecido fica como `test.fixme` com o código da
   auditoria até a fase que o conserta.
-- Mudança visível: subir servidor e cliente e conferir no navegador em
-  `localhost:5173` (fluxo completo: login, carrinho, checkout, admin), ou dizer
-  exatamente o que não deu para conferir.
+- Mudança visível: passeio pelas telas alteradas em `localhost:5173`, na frente do
+  usuário (servidor e cliente que ele mesmo sobe), ou dizer exatamente o que não deu
+  para conferir.
+  - Script Playwright em modo visível (`headless: false`, `slowMo`), no scratchpad,
+    com `@playwright/test` carregado do `e2e/` via `createRequire`.
+  - Painel: login com a conta do usuário. Se ele passar a senha local no chat, ela
+    entra no script só por variável de ambiente (nunca em arquivo, doc ou memória) e
+    vale só para aquela sessão. Sem senha, a janela abre em `/login` e espera o
+    usuário entrar. No painel o agente só olha: não altera dados do usuário.
+  - Fluxo de cliente: cliente de teste criado pela tela (`teste-claude-*@exemplo.dev`),
+    apagado do banco de desenvolvimento ao fim, a não ser que sirva para um teste
+    entre fases. Pedido no banco de desenvolvimento só se o teste precisar.
 - O plugin diz "No tests" no `/pwf-work-plan`. **Aqui vale o contrário:** toda fase
   que muda comportamento traz os seus testes de regressão (prática desde a T2).
 

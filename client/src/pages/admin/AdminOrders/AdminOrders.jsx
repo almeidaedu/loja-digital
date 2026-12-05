@@ -1,37 +1,12 @@
 import { useEffect, useState } from 'react';
 import api from '../../../services/api';
 import { formatCurrency } from '../../../utils/formatCurrency';
+import StatusBadge from '../../../components/ui/StatusBadge/StatusBadge';
+import { ORDER_STATUS, getOrderStatus } from '../../../constants/orderStatus';
+import { useUiStore } from '../../../store/uiStore';
 import './AdminOrders.css';
 
-const ALL_STATUSES = [
-  'pending',
-  'waiting_payment',
-  'approved',
-  'in_process',
-  'rejected',
-  'cancelled',
-  'shipped',
-  'delivered',
-];
-
-const STATUS_LABELS = {
-  pending: 'Pendente',
-  waiting_payment: 'Aguardando Pagamento',
-  approved: 'Aprovado',
-  in_process: 'Em Processamento',
-  rejected: 'Rejeitado',
-  cancelled: 'Cancelado',
-  shipped: 'Enviado',
-  delivered: 'Entregue',
-};
-
-function statusClass(status) {
-  if (status === 'approved' || status === 'delivered') return 'badge--green';
-  if (['pending', 'waiting_payment', 'in_process'].includes(status)) return 'badge--yellow';
-  if (['rejected', 'cancelled'].includes(status)) return 'badge--red';
-  if (status === 'shipped') return 'badge--blue';
-  return 'badge--gray';
-}
+const ALL_STATUSES = Object.keys(ORDER_STATUS);
 
 export default function AdminOrders() {
   const [orders, setOrders] = useState([]);
@@ -39,6 +14,7 @@ export default function AdminOrders() {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
+  const addToast = useUiStore((s) => s.addToast);
 
   useEffect(() => {
     api
@@ -54,12 +30,12 @@ export default function AdminOrders() {
   async function handleStatusChange(orderId, newStatus) {
     setUpdatingId(orderId);
     try {
-      await api.put(`/admin/orders/${orderId}/status`, { status: newStatus });
-      setOrders((prev) =>
-        prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
-      );
-    } catch {
-      alert('Erro ao atualizar status.');
+      // A resposta traz o pedido com as próximas opções (`nextStatuses`).
+      const { data } = await api.put(`/admin/orders/${orderId}/status`, { status: newStatus });
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...data.order } : o)));
+    } catch (err) {
+      // 409: transição que a máquina de estados do servidor não permite.
+      addToast({ type: 'error', message: err.response?.data?.message ?? 'Erro ao atualizar status.' });
     } finally {
       setUpdatingId(null);
     }
@@ -97,7 +73,7 @@ export default function AdminOrders() {
               className={`filter-tab${filter === s ? ' active' : ''}`}
               onClick={() => setFilter(s)}
             >
-              {STATUS_LABELS[s]} ({count})
+              {getOrderStatus(s).label} ({count})
             </button>
           );
         })}
@@ -136,9 +112,7 @@ export default function AdminOrders() {
                       {order.paymentMethod ?? '—'}
                     </td>
                     <td>
-                      <span className={`badge ${statusClass(order.status)}`}>
-                        {STATUS_LABELS[order.status] ?? order.status}
-                      </span>
+                      <StatusBadge status={order.status} />
                     </td>
                     <td style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
                       {formatDate(order.createdAt)}
@@ -147,13 +121,15 @@ export default function AdminOrders() {
                       <select
                         className="status-select form-input"
                         value={order.status}
-                        disabled={updatingId === order.id}
+                        aria-label={`Mudar status do pedido #${order.id?.slice(0, 8).toUpperCase()}`}
+                        disabled={updatingId === order.id || !order.nextStatuses?.length}
                         onChange={(e) => handleStatusChange(order.id, e.target.value)}
                         style={{ padding: '6px 10px', fontSize: '0.8rem', minWidth: 160 }}
                       >
-                        {ALL_STATUSES.map((s) => (
+                        {/* Só o status atual e os próximos que o servidor permite. */}
+                        {[order.status, ...(order.nextStatuses ?? [])].map((s) => (
                           <option key={s} value={s}>
-                            {STATUS_LABELS[s]}
+                            {getOrderStatus(s).label}
                           </option>
                         ))}
                       </select>

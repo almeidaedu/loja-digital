@@ -107,7 +107,7 @@ test('admin criado pelo seed entra no painel', async ({ page }) => {
 
 // S-C6: com as rotas do admin no lugar certo, o painel mostra o pedido de um
 // cliente e muda o status dele.
-test('admin vê o pedido no Dashboard e em Pedidos e muda o status', async ({ page, request }) => {
+test('admin vê o pedido no Dashboard e em Pedidos e só muda para status permitido', async ({ page, request }) => {
   await createCustomer(request); // o `request` fica com o cookie da conta nova
   const { products } = await (await request.get('/api/products?limit=1')).json();
   expect((await request.post('/api/cart/items', { data: { productId: products[0].id, quantity: 1 } })).status()).toBe(201);
@@ -133,10 +133,16 @@ test('admin vê o pedido no Dashboard e em Pedidos e muda o status', async ({ pa
   const row = page.getByRole('row', { name: new RegExp(shortId) });
   await expect(row).toContainText('Cliente E2E');
 
+  // Fase 3: o painel só oferece o que a máquina de estados permite. Pedido sem
+  // pagamento pode ser cancelado, nunca aprovado à mão.
+  const select = row.getByRole('combobox');
+  await expect(select.locator('option')).toHaveText(['Pendente', 'Cancelado']);
+
   const saved = page.waitForResponse((r) => r.url().includes(`/api/admin/orders/${order.id}/status`));
-  await row.getByRole('combobox').selectOption('shipped');
+  await select.selectOption('cancelled');
   expect((await saved).status()).toBe(200);
-  await expect(row.locator('.badge')).toHaveText('Enviado');
+  await expect(row.locator('.badge')).toHaveText('Cancelado');
+  await expect(select).toBeDisabled(); // cancelado não vai para lugar nenhum pelo painel
 });
 
 // PNG 2×2 de verdade, para o sharp decodificar no servidor.
