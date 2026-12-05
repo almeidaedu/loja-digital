@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { authService } from '../../services/authService';
 import { useAuthStore } from '../../store/authStore';
 import { useCartStore } from '../../store/cartStore';
 import { useSettingsStore } from '../../store/settingsStore';
+import { safeRedirect, redirectQuery } from '../../utils/safeRedirect';
 import './Register.css';
 
 export default function Register() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirect = safeRedirect(searchParams.get('redirect'));
   const setUser = useAuthStore((s) => s.setUser);
   const fetchCart = useCartStore((s) => s.fetchCart);
   const [brandPrefix, brandSuffix] = useSettingsStore((s) => s.settings.brand.nameParts);
@@ -48,7 +51,7 @@ export default function Register() {
       const { user } = await authService.register({ name, email, password });
       setUser(user);
       await fetchCart();
-      navigate('/', { replace: true });
+      navigate(redirect, { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'Erro ao criar conta. Tente novamente.');
     } finally {
@@ -135,7 +138,7 @@ export default function Register() {
 
         <div className="register-footer-link">
           Já tem conta?{' '}
-          <Link to="/login">Entrar</Link>
+          <Link to={`/login${redirectQuery(redirect)}`}>Entrar</Link>
         </div>
       </div>
     </div>

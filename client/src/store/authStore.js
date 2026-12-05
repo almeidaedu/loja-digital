@@ -5,9 +5,36 @@ export const useAuthStore = create((set) => ({
   user: null,
   isAuthenticated: false,
   isLoading: true, // true durante o getMe inicial no boot
+  // O servidor não respondeu no boot (rede, 500): não se sabe se há sessão.
+  sessionFailed: false,
 
-  setUser: (user) => set({ user, isAuthenticated: true, isLoading: false }),
-  clearUser: () => set({ user: null, isAuthenticated: false, isLoading: false }),
+  setUser: (user) => set({ user, isAuthenticated: true, isLoading: false, sessionFailed: false }),
+  clearUser: () => set({ user: null, isAuthenticated: false, isLoading: false, sessionFailed: false }),
+
+  /**
+   * Pergunta ao servidor quem está logado (boot). Só 401/404 querem dizer "sem
+   * sessão". Rede ou 500 não: antes viravam logout, e um cliente com cookie válido
+   * era mandado para o login porque o servidor oscilou (K-M18). Nesse caso a
+   * sessão fica em aberto (`isLoading` continua true, os guards esperam) e o App
+   * mostra a tela de erro com "Tentar de novo".
+   * @returns {Promise<object | null>} o usuário, ou null se não há sessão ou falhou
+   */
+  checkSession: async () => {
+    set({ isLoading: true, sessionFailed: false });
+    try {
+      const { user } = await authService.getMe();
+      set({ user, isAuthenticated: true, isLoading: false });
+      return user;
+    } catch (err) {
+      const status = err.response?.status;
+      if (status === 401 || status === 404) {
+        set({ user: null, isAuthenticated: false, isLoading: false });
+      } else {
+        set({ sessionFailed: true });
+      }
+      return null;
+    }
+  },
 
   /**
    * Encerra a sessão e recarrega a aplicação em `/`.

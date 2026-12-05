@@ -241,6 +241,7 @@ Cada cliente tem sua própria conta MP. Basta trocar as variáveis `MP_ACCESS_TO
 | `POST` | `/api/auth/login` | Login (define cookie JWT `httpOnly`) |
 | `POST` | `/api/auth/logout` | Logout (limpa cookie) |
 | `GET`  | `/api/auth/me` | Usuário autenticado atual |
+| `PUT`  | `/api/auth/password` | Troca de senha `{ currentPassword, newPassword }` → 204; senha atual errada → 422 |
 
 ### Produtos
 | Método | Rota | Descrição |

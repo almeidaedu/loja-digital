@@ -11,8 +11,10 @@ export default function CartItem({ item }) {
   const addToast = useUiStore((s) => s.addToast);
   const [loading, setLoading] = useState(false);
 
-  const failWith = (err, fallback) =>
+  const failWith = (err, fallback) => {
+    if (err.sessionExpired) return; // o api.js já avisou
     addToast({ type: 'error', message: err.response?.data?.message ?? fallback });
+  };
 
   const handleQuantityChange = async (newQty) => {
     if (newQty < 1 || loading) return;

@@ -184,6 +184,90 @@ test('admin cadastra produto com foto enviada e ela aparece na loja', async ({ p
 
 // Fluxos quebrados conhecidos. Cada um vira teste de verdade na fase do plano de
 // saneamento que o conserta (docs/plans/20261205141500-saneamento-pos-auditoria-plan.md).
-test.fixme('conta: troca de senha funciona (P-C2, Fase 7)', async () => {});
 test.fixme('checkout: Pix recusado permite pagar o mesmo pedido (P-C3, Fase 8)', async () => {});
 test.fixme('retorno do MP em /pagamento/pendente sem state mostra o pedido (P-C4, Fase 8)', async () => {});
+
+// P-C2: a troca de senha chamava uma rota que não existia.
+test('conta: troca de senha funciona (P-C2, Fase 7)', async ({ page, request }) => {
+  const customer = await createCustomer(request);
+  await loginThroughUi(page, customer);
+  await page.goto('/minha-conta');
+
+  // Senha atual errada: o servidor aponta o campo.
+  await page.getByLabel('Senha atual').fill('errada');
+  await page.getByLabel('Nova senha', { exact: true }).fill('senha-nova-123');
+  await page.getByLabel('Confirmar nova senha').fill('senha-nova-123');
+  await page.getByRole('button', { name: 'SALVAR SENHA' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Senha atual incorreta.');
+  await expect(page.getByLabel('Senha atual')).toHaveAttribute('aria-invalid', 'true');
+
+  await page.getByLabel('Senha atual').fill(customer.password);
+  await page.getByRole('button', { name: 'SALVAR SENHA' }).click();
+  await expect(page.getByText('Senha alterada com sucesso!')).toBeVisible();
+
+  // Só a senha nova entra.
+  expect((await request.post('/api/auth/login', { data: { email: customer.email, password: customer.password } })).status()).toBe(401);
+  expect((await request.post('/api/auth/login', { data: { email: customer.email, password: 'senha-nova-123' } })).status()).toBe(200);
+});
+
+// K-I5: visitante que tenta adicionar na página do produto volta para ela depois do login.
+test('adicionar sem login → login → volta ao produto', async ({ page, request }) => {
+  const customer = await createCustomer(request);
+  await page.goto('/produtos');
+  await page.locator('.produto-link').first().click();
+  await expect(page).toHaveURL(/\/produtos\/[^/?]+$/);
+  const productPath = new URL(page.url()).pathname;
+
+  await page.getByRole('button', { name: 'Adicionar ao Carrinho' }).click();
+  await expect(page).toHaveURL(`/login?redirect=${encodeURIComponent(productPath)}`);
+
+  await page.getByLabel('E-mail').fill(customer.email);
+  await page.getByLabel('Senha').fill(customer.password);
+  await page.getByRole('button', { name: /entrar/i }).click();
+  await expect(page).toHaveURL(productPath);
+});
+
+// K-I1: sessão que expira com a aba aberta encerra no front, sem recarregar.
+test('sessão expirada no meio do uso encerra a sessão na tela', async ({ page, request, context }) => {
+  const customer = await createCustomer(request);
+  await loginThroughUi(page, customer);
+  await page.goto('/produtos');
+  await page.getByRole('button', { name: 'Adicionar ao Carrinho' }).first().click();
+  await expect(page.getByRole('button', { name: 'Carrinho com 1 item' })).toBeVisible();
+
+  // O cookie some (expirou); a página continua aberta, sem reload.
+  await context.clearCookies();
+  await page.getByRole('button', { name: 'Adicionar ao Carrinho' }).nth(1).click();
+
+  await expect(page.getByText('Sessão expirada. Entre de novo para continuar.')).toBeVisible();
+  // Um aviso só: quem fez a chamada não repete a mensagem do servidor.
+  await expect(page.getByText(/Sessão expirada/)).toHaveCount(1);
+  // Carrinho antigo some e o "Finalizar" leva ao login, voltando ao checkout.
+  await page.getByRole('button', { name: /^Carrinho/ }).click();
+  const drawer = page.getByRole('dialog', { name: 'Carrinho de compras' });
+  await expect(drawer.locator('.cart-item')).toHaveCount(0);
+});
+
+// P-C1: CRUD de produto no painel.
+test('admin cria, edita e desativa um produto', async ({ page }) => {
+  page.on('dialog', (dialog) => dialog.accept());
+  await loginThroughUi(page, ADMIN);
+  await page.goto('/admin/produtos');
+
+  const name = `Camisa CRUD ${Date.now()}`;
+  await page.getByRole('button', { name: '+ Novo Produto' }).click();
+  await page.getByLabel('Nome do produto *').fill(name);
+  await page.getByLabel('Categoria *').selectOption({ index: 1 });
+  await page.getByLabel('Preço atual (R$) *').fill('99.90');
+  await page.getByRole('button', { name: 'Salvar Produto' }).click();
+  const row = () => page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) });
+  await expect(row()).toBeVisible();
+
+  await row().getByRole('button', { name: 'Editar' }).click();
+  await page.getByLabel('Preço atual (R$) *').fill('79.90');
+  await page.getByRole('button', { name: 'Salvar Produto' }).click();
+  await expect(row()).toContainText('79,90');
+
+  await row().getByRole('button', { name: 'Desativar' }).click();
+  await expect(row().getByRole('button', { name: 'Reativar' })).toBeVisible();
+});

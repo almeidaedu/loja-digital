@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
-import api from '../../services/api';
+import { authService } from '../../services/authService';
 import { PackageIcon } from '../../components/ui/Icons';
 import './Account.css';
 
@@ -17,11 +17,16 @@ export default function Account() {
   });
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState('');
-  const [error, setError] = useState('');
+  // `field` diz qual campo marcar: vem da validação local ou do `field` da resposta
+  // do servidor (P-M16: antes era comparação com o texto da mensagem).
+  const [error, setError] = useState({ message: '', field: null });
+
+  const fail = (message, field = null) => setError({ message, field });
+  const inputClass = (field) => `form-input${error.field === field ? ' error' : ''}`;
 
   function handleChange(e) {
     setPasswords((prev) => ({ ...prev, [e.target.name]: e.target.value }));
-    setError('');
+    setError({ message: '', field: null });
     setSuccess('');
   }
 
@@ -29,26 +34,28 @@ export default function Account() {
     e.preventDefault();
     const { currentPassword, newPassword, confirmPassword } = passwords;
 
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      setError('Preencha todos os campos.');
+    const empty = ['currentPassword', 'newPassword', 'confirmPassword'].find((f) => !passwords[f]);
+    if (empty) {
+      fail('Preencha todos os campos.', empty);
       return;
     }
     if (newPassword.length < 6) {
-      setError('A nova senha deve ter no mínimo 6 caracteres.');
+      fail('A nova senha deve ter no mínimo 6 caracteres.', 'newPassword');
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError('As novas senhas não coincidem.');
+      fail('As novas senhas não coincidem.', 'confirmPassword');
       return;
     }
 
     setLoading(true);
     try {
-      await api.put('/auth/password', { currentPassword, newPassword });
+      await authService.changePassword(currentPassword, newPassword);
       setSuccess('Senha alterada com sucesso!');
       setPasswords({ currentPassword: '', newPassword: '', confirmPassword: '' });
     } catch (err) {
-      setError(err.response?.data?.message || 'Erro ao alterar senha.');
+      const data = err.response?.data;
+      fail(data?.message || 'Erro ao alterar senha.', data?.field ?? null);
     } finally {
       setLoading(false);
     }
@@ -83,11 +90,13 @@ export default function Account() {
             <h3 className="account-section-title">Alterar Senha</h3>
             <form onSubmit={handlePasswordSubmit} noValidate>
               <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Senha atual</label>
+                <label htmlFor="currentPassword" className="form-label">Senha atual</label>
                 <input
+                  id="currentPassword"
                   name="currentPassword"
                   type="password"
-                  className="form-input"
+                  className={inputClass('currentPassword')}
+                  aria-invalid={error.field === 'currentPassword'}
                   placeholder="Sua senha atual"
                   value={passwords.currentPassword}
                   onChange={handleChange}
@@ -96,11 +105,13 @@ export default function Account() {
               </div>
 
               <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Nova senha</label>
+                <label htmlFor="newPassword" className="form-label">Nova senha</label>
                 <input
+                  id="newPassword"
                   name="newPassword"
                   type="password"
-                  className="form-input"
+                  className={inputClass('newPassword')}
+                  aria-invalid={error.field === 'newPassword'}
                   placeholder="Mínimo 6 caracteres"
                   value={passwords.newPassword}
                   onChange={handleChange}
@@ -109,11 +120,13 @@ export default function Account() {
               </div>
 
               <div className="form-group" style={{ marginBottom: 20 }}>
-                <label className="form-label">Confirmar nova senha</label>
+                <label htmlFor="confirmPassword" className="form-label">Confirmar nova senha</label>
                 <input
+                  id="confirmPassword"
                   name="confirmPassword"
                   type="password"
-                  className={`form-input${error === 'As novas senhas não coincidem.' ? ' error' : ''}`}
+                  className={inputClass('confirmPassword')}
+                  aria-invalid={error.field === 'confirmPassword'}
                   placeholder="Repita a nova senha"
                   value={passwords.confirmPassword}
                   onChange={handleChange}
@@ -121,7 +134,7 @@ export default function Account() {
                 />
               </div>
 
-              {error && <p className="form-error" style={{ marginBottom: 12 }}>{error}</p>}
+              {error.message && <p className="form-error" role="alert" style={{ marginBottom: 12 }}>{error.message}</p>}
               {success && <p className="account-success-msg">{success}</p>}
 
               <button

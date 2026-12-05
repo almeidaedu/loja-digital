@@ -34,6 +34,7 @@ export default function AdminOrders() {
       const { data } = await api.put(`/admin/orders/${orderId}/status`, { status: newStatus });
       setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...data.order } : o)));
     } catch (err) {
+      if (err.sessionExpired) return; // o api.js já avisou
       // 409: transição que a máquina de estados do servidor não permite.
       addToast({ type: 'error', message: err.response?.data?.message ?? 'Erro ao atualizar status.' });
     } finally {

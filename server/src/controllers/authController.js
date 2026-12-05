@@ -83,4 +83,24 @@ async function getMe(req, res, next) {
   }
 }
 
-module.exports = { register, login, logout, getMe };
+async function changePassword(req, res, next) {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { password: true } });
+    if (!user) return res.status(401).json({ message: 'Sessão expirada. Faça login novamente.' });
+
+    if (!(await comparePassword(currentPassword, user.password))) {
+      return res.status(422).json({ message: 'Senha atual incorreta.', field: 'currentPassword' });
+    }
+    if (currentPassword === newPassword) {
+      return res.status(422).json({ message: 'A nova senha precisa ser diferente da atual.', field: 'newPassword' });
+    }
+
+    await prisma.user.update({ where: { id: req.user.id }, data: { password: await hashPassword(newPassword) } });
+    return res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { register, login, logout, getMe, changePassword };

@@ -3,7 +3,7 @@ import { useAuthStore } from './authStore';
 import { authService } from '../services/authService';
 
 vi.mock('../services/authService', () => ({
-  authService: { logout: vi.fn() },
+  authService: { logout: vi.fn(), getMe: vi.fn() },
 }));
 
 describe('authStore.logout', () => {
@@ -45,5 +45,29 @@ describe('authStore.logout', () => {
 
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
     expect(useAuthStore.getState().user).not.toBeNull();
+  });
+});
+
+describe('authStore.checkSession (K-M18)', () => {
+  beforeEach(() => {
+    useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: true, sessionFailed: false });
+  });
+
+  it('com sessão: guarda o usuário', async () => {
+    authService.getMe.mockResolvedValue({ user: { id: 'u1' } });
+    expect(await useAuthStore.getState().checkSession()).toEqual({ id: 'u1' });
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, isLoading: false });
+  });
+
+  it('401: visitante, sem erro', async () => {
+    authService.getMe.mockRejectedValue({ response: { status: 401 } });
+    await useAuthStore.getState().checkSession();
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, isLoading: false, sessionFailed: false });
+  });
+
+  it('rede ou 500: não desloga; fica em aberto e marca a falha', async () => {
+    authService.getMe.mockRejectedValue({ response: { status: 500 } });
+    await useAuthStore.getState().checkSession();
+    expect(useAuthStore.getState()).toMatchObject({ isLoading: true, sessionFailed: true });
   });
 });

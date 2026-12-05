@@ -5,12 +5,13 @@ import { useAuthStore } from '../../store/authStore';
 import { useCartStore } from '../../store/cartStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { LockIcon } from '../../components/ui/Icons';
+import { safeRedirect, redirectQuery } from '../../utils/safeRedirect';
 import './Login.css';
 
 export default function Login() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const redirect = searchParams.get('redirect') || '/';
+  const redirect = safeRedirect(searchParams.get('redirect'));
 
   const setUser = useAuthStore((s) => s.setUser);
   const fetchCart = useCartStore((s) => s.fetchCart);
@@ -99,7 +100,8 @@ export default function Login() {
 
         <div className="login-footer-link">
           Não tem conta?{' '}
-          <Link to="/cadastro">Criar conta grátis</Link>
+          {/* O destino vai junto: quem cria conta no meio do checkout volta para ele (P-I10). */}
+          <Link to={`/cadastro${redirectQuery(redirect)}`}>Criar conta grátis</Link>
         </div>
       </div>
     </div>

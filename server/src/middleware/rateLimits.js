@@ -24,4 +24,7 @@ const statusLimiter = perUser(30, 'Muitas consultas de pagamento. Aguarde 1 minu
 // Fechar pedido.
 const orderLimiter = perUser(10, 'Muitos pedidos em sequência. Aguarde 1 minuto e tente de novo.');
 
-module.exports = { chargeLimiter, statusLimiter, orderLimiter };
+// Trocar a senha: cada tentativa confere a senha atual, então é também um palpite.
+const passwordLimiter = perUser(5, 'Muitas tentativas de trocar a senha. Aguarde 1 minuto.');
+
+module.exports = { chargeLimiter, statusLimiter, orderLimiter, passwordLimiter };

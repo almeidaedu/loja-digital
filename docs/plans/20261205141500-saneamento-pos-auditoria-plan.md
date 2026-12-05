@@ -621,7 +621,7 @@ de teste no `.env`. Senão, o ciclo roda com o webhook simulado, e isso fica dit
 
 ### Fase 7: Conta e sessão
 
-**Status**: ⬜ Pendente
+**Status**: ✅ Concluída (2026-12-05)
 **Objetivo**: CRUD de produtos e troca de senha funcionam; sessão expirada encerra de
 verdade; o login devolve o usuário de onde veio.
 (P-C1, P-C2, K-I1, K-I5, P-I10, P-M14, P-M16, K-M18)
@@ -629,27 +629,61 @@ verdade; o login devolve o usuário de onde veio.
 
 **Tarefas**:
 - [x] T701 Feita na Fase 1b (T1b06).
-- [ ] T702 `server/src/routes/authRoutes.js` + `controllers/authController.js`:
+- [x] T702 `server/src/routes/authRoutes.js` + `controllers/authController.js`:
   `PUT /password` com auth, `currentPassword` obrigatória, `newPassword` mínimo 6.
   Senha atual errada → 422 `{ field: 'currentPassword' }`; sucesso → 204.
-- [ ] T703 `client/src/services/authService.js`: `changePassword(current, next)`.
+- [x] T703 `client/src/services/authService.js`: `changePassword(current, next)`.
   `client/src/pages/Account/Account.jsx` usa o service e marca o campo pelo `field`
   da resposta.
-- [ ] T704 `client/src/services/api.js`: 401 de qualquer rota autenticada (exceto
+- [x] T704 `client/src/services/api.js`: 401 de qualquer rota autenticada (exceto
   `/auth/login` e o `/auth/me` do boot) → `clearUser()`, `clearLocal()`, um toast
   "Sessão expirada".
-- [ ] T705 `client/src/hooks/useAddToCart.js` e `components/cart/CartDrawer/CartDrawer.jsx`:
+- [x] T705 `client/src/hooks/useAddToCart.js` e `components/cart/CartDrawer/CartDrawer.jsx`:
   login com `?redirect=` da rota atual.
-- [ ] T706 `client/src/pages/Login/Login.jsx`: `redirect` só se começar com `/` e não
+- [x] T706 `client/src/pages/Login/Login.jsx`: `redirect` só se começar com `/` e não
   com `//`; o link de cadastro leva o `redirect`. `Register/Register.jsx` respeita o
   `redirect`.
-- [ ] T707 `client/src/App.jsx`: só 401 no `getMe` desloga; rede ou 500 mantém o estado
+- [x] T707 `client/src/App.jsx`: só 401 no `getMe` desloga; rede ou 500 mantém o estado
   e mostra a tela de erro do boot.
-- [ ] T708 Testes: (modal com categorias já coberto na Fase 1b)
-  `server/test/auth.test.js` (senha atual errada → 422; certa → login novo funciona),
+- [x] T708 Testes: (modal com categorias já coberto na Fase 1b)
+  `server/test/auth.test.mjs` (senha atual errada → 422; certa → login novo funciona),
   `api.test.js` (401 em `/cart` limpa a sessão), `Login.test.jsx` (`//evil` ignorado,
   `redirect` preservado até o cadastro). No e2e: CRUD de produto no admin e "adicionar
   sem login → login → volta ao produto".
+
+**Execução (2026-12-05)**
+
+- `PUT /api/auth/password`: senha atual errada → 422 `currentPassword`; nova igual à
+  atual → 422 `newPassword`; sucesso → 204. Limite de 5 tentativas por minuto **por
+  conta** (cada tentativa confere a senha atual). Os outros cookies de sessão do
+  usuário continuam valendo até expirar (JWT sem lista de revogação).
+- `utils/safeRedirect.js`: `safeRedirect` (só caminho interno; `//x` e barra seguida
+  de barra invertida → `/`) e `redirectQuery`, usados por Login, Cadastro e
+  `useAddToCart`.
+- `api.js`: 401 fora de `/auth/login` e `/auth/me` → `clearUser`, `clearLocal` do
+  carrinho e um toast só, mesmo com várias requisições voltando 401 juntas. O erro
+  sai marcado com `sessionExpired`, e `useAddToCart`, `CartItem` e `AdminOrders`
+  não repetem a mensagem do servidor.
+- Boot: `authStore.checkSession()`. 401/404 → visitante; rede ou 500 →
+  `sessionFailed`, e o `App` mostra a tela de erro do boot com "Tentar de novo", que
+  refaz só o que falhou.
+- `Account.jsx`: erro guarda `{ message, field }`; o campo é marcado (classe
+  `error` e `aria-invalid`) pela validação local ou pelo `field` da resposta. Os
+  labels ganharam `htmlFor`.
+- Desvio do plano: o limite de 10/min por IP de login e cadastro fica desligado com
+  `NODE_ENV=test`. O e2e cria mais de 10 contas por minuto do mesmo IP e passou a
+  bater nele. Os limites por usuário continuam ligados nos testes.
+- Verificação:
+  - Servidor: 186 testes (`auth` 6). Cliente: 144 testes (novos: `safeRedirect`,
+    `api`, `Login`, `Account`, `authStore.checkSession`), lint sem erro, build ok.
+  - e2e: 13 passando + 2 `fixme` (Fase 8). Novos: troca de senha, "adicionar sem
+    login → login → volta ao produto", sessão expirada com a aba aberta (um aviso
+    só, carrinho vazio) e CRUD de produto no admin (criar, editar preço, desativar).
+  - No navegador de desenvolvimento, cliente de teste (apagado depois): produto →
+    adicionar → `/login?redirect=...` → "Criar conta grátis" leva o destino → volta
+    ao produto; senha atual errada marca o campo; senha trocada; cookie apagado com
+    a aba aberta → um aviso, header volta a "Entrar"; `?redirect=//example.com` →
+    home.
 
 ### Fase 8: Pedido retomável e retorno do Mercado Pago
 

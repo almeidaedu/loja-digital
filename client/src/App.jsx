@@ -4,13 +4,18 @@ import AppRouter from './router/AppRouter';
 import { useAuthStore } from './store/authStore';
 import { useCartStore } from './store/cartStore';
 import { useSettingsStore } from './store/settingsStore';
-import { authService } from './services/authService';
 import ToastContainer from './components/ui/Toast/ToastContainer';
 import Button from './components/ui/Button/Button';
 import CartDrawer from './components/cart/CartDrawer/CartDrawer';
 import ExitPopup from './components/home/ExitPopup/ExitPopup';
 import RouteTransition from './components/ui/RouteTransition/RouteTransition';
 import { brandInitials, monogramSvg, readBrandColors, applyFavicon } from './utils/brandMark';
+
+// Sessão do boot; com usuário logado, o carrinho dele vem junto.
+async function checkSession() {
+  const user = await useAuthStore.getState().checkSession();
+  if (user) useCartStore.getState().fetchCart();
+}
 
 // A loja só monta com as configurações na mão: marca, frete, promo e popup vêm
 // delas. Renderizar com padrões e trocar depois piscaria o banner e o logo — e
@@ -31,7 +36,10 @@ function BootScreen({ failed, onRetry }) {
 }
 
 export default function App() {
-  const status = useSettingsStore((s) => s.status);
+  const settingsStatus = useSettingsStore((s) => s.status);
+  // Só este campo do authStore: assinar o store inteiro re-renderizaria a árvore a
+  // cada login, logout ou item no carrinho.
+  const sessionFailed = useAuthStore((s) => s.sessionFailed);
   const load = useSettingsStore((s) => s.load);
   const brandName = useSettingsStore((s) => s.settings?.brand.name);
   // String, não o array: o seletor devolve um primitivo e o efeito só roda
@@ -39,21 +47,17 @@ export default function App() {
   const initials = useSettingsStore((s) => s.settings && brandInitials(s.settings.brand.nameParts));
   const leadCaptureEnabled = useSettingsStore((s) => s.settings?.leadCapture.enabled);
 
-  // Configurações e sessão em paralelo. A sessão segue via `getState()`: assinar
-  // o authStore aqui re-renderizaria a árvore inteira a cada login, logout ou
-  // item adicionado ao carrinho.
+  // Configurações e sessão em paralelo.
   useEffect(() => {
     load();
-
-    const { setUser, clearUser } = useAuthStore.getState();
-    authService
-      .getMe()
-      .then(({ user }) => {
-        setUser(user);
-        useCartStore.getState().fetchCart();
-      })
-      .catch(() => clearUser());
+    checkSession();
   }, [load]);
+
+  // "Tentar de novo" refaz só o que falhou.
+  const retry = () => {
+    if (settingsStatus === 'error') load();
+    if (sessionFailed) checkSession();
+  };
 
   // O <title> do index.html é o que buscador e prévia de link leem; este é o da
   // aba, e acompanha a marca configurada no painel.
@@ -67,7 +71,9 @@ export default function App() {
     if (initials) applyFavicon(monogramSvg(initials, readBrandColors()));
   }, [initials]);
 
-  if (status !== 'ready') return <BootScreen failed={status === 'error'} onRetry={load} />;
+  if (settingsStatus !== 'ready' || sessionFailed) {
+    return <BootScreen failed={settingsStatus === 'error' || sessionFailed} onRetry={retry} />;
+  }
 
   return (
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>

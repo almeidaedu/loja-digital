@@ -48,7 +48,8 @@ export default function CartDrawer() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [cartOpen, closeCart]);
 
-  const checkoutTo = isAuthenticated ? '/checkout' : '/login';
+  // Sem login: entra e volta direto para o checkout (K-I5).
+  const checkoutTo = isAuthenticated ? '/checkout' : '/login?redirect=%2Fcheckout';
 
   return createPortal(
     <AnimatePresence>
