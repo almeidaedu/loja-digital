@@ -1,0 +1,78 @@
+import { test, expect } from '@playwright/test';
+
+let seq = 0;
+
+// Conta nova por teste, criada pela API (passando pelo proxy do Vite, como o
+// navegador). O login em si é feito pela tela.
+async function createCustomer(request) {
+  seq += 1;
+  const email = `e2e-${Date.now()}-${seq}@teste.dev`;
+  const password = 'senha-e2e-123';
+  const res = await request.post('/api/auth/register', {
+    data: { name: 'Cliente E2E', email, password },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  return { email, password };
+}
+
+async function loginThroughUi(page, { email, password }) {
+  await page.goto('/login');
+  await page.getByLabel('E-mail').fill(email);
+  await page.getByLabel('Senha').fill(password);
+  await page.getByRole('button', { name: /entrar/i }).click();
+  await expect(page).not.toHaveURL(/\/login/);
+}
+
+test('home carrega com vitrine e categorias', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.locator('.produto-name').first()).toBeVisible();
+});
+
+test('catálogo pagina pela URL', async ({ page }) => {
+  await page.goto('/produtos');
+  await expect(page.getByRole('heading', { level: 1, name: 'Todos os produtos' })).toBeVisible();
+  const pagination = page.getByRole('navigation', { name: 'Paginação' });
+  await expect(pagination).toBeVisible();
+
+  const firstOnPage1 = await page.locator('.produto-name').first().textContent();
+  await pagination.getByRole('link', { name: /2/ }).click();
+  await expect(page).toHaveURL(/page=2/);
+  await expect(page.locator('.produto-name').first()).not.toHaveText(firstOnPage1);
+});
+
+test('card abre a página do produto', async ({ page }) => {
+  await page.goto('/produtos');
+  const link = page.locator('.produto-link').first();
+  const name = (await link.textContent()).trim();
+  await link.click();
+  await expect(page).toHaveURL(/\/produtos\/[^/?]+$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+});
+
+// Pelo card, adicionar não abre o drawer: confirma com toast e contador no header.
+test('cliente logado adiciona ao carrinho pelo card', async ({ page, request }) => {
+  const customer = await createCustomer(request);
+  await loginThroughUi(page, customer);
+
+  await page.goto('/produtos');
+  const name = (await page.locator('.produto-link').first().textContent()).trim();
+  await page.getByRole('button', { name: 'Adicionar ao Carrinho' }).first().click();
+
+  const cartButton = page.getByRole('button', { name: 'Carrinho com 1 item' });
+  await expect(cartButton).toBeVisible();
+  await cartButton.click();
+
+  const drawer = page.getByRole('dialog', { name: 'Carrinho de compras' });
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator('.cart-item')).toHaveCount(1);
+  await expect(drawer.getByText(name)).toBeVisible();
+});
+
+// Fluxos quebrados conhecidos. Cada um vira teste de verdade na fase do plano de
+// saneamento que o conserta (docs/plans/20261205141500-saneamento-pos-auditoria-plan.md).
+test.fixme('admin: Pedidos e Dashboard carregam (S-C6, Fase 2)', async () => {});
+test.fixme('admin: modal de novo produto abre com categorias (P-C1, Fase 7)', async () => {});
+test.fixme('conta: troca de senha funciona (P-C2, Fase 7)', async () => {});
+test.fixme('checkout: Pix recusado permite pagar o mesmo pedido (P-C3, Fase 8)', async () => {});
+test.fixme('retorno do MP em /pagamento/pendente sem state mostra o pedido (P-C4, Fase 8)', async () => {});

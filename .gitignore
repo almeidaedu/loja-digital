@@ -5,3 +5,5 @@ dist/
 *.log
 public
 *-lock.json
+e2e/results/
+e2e/playwright-report/
