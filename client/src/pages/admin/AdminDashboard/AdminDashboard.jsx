@@ -32,7 +32,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     Promise.all([
       api.get('/admin/stats').then((r) => r.data),
-      api.get('/orders/admin/all?limit=5').then((r) => r.data.orders ?? []),
+      api.get('/admin/orders?limit=5').then((r) => r.data.orders ?? []),
     ])
       .then(([statsData, orderList]) => {
         setStats(statsData);
@@ -42,11 +42,13 @@ export default function AdminDashboard() {
       .finally(() => setLoading(false));
   }, []);
 
+  // Sem dados (a API falhou), o card mostra "—": zero seria um número falso (P-I18).
+  const show = (value) => (stats ? value : '—');
   const statCards = [
-    { label: 'Total de Pedidos',    value: stats?.totalOrders ?? 0,             Icon: PackageIcon,     accent: false },
-    { label: 'Receita (aprovados)', value: formatCurrency(stats?.revenue ?? 0), Icon: PaymentsIcon,    accent: true },
-    { label: 'Pendentes',           value: stats?.pending ?? 0,                 Icon: PackageIcon,     accent: false },
-    { label: 'Entregues',           value: stats?.delivered ?? 0,               Icon: CheckCircleIcon, accent: false },
+    { label: 'Total de Pedidos',    value: show(stats?.totalOrders),             Icon: PackageIcon,     accent: false },
+    { label: 'Receita (aprovados)', value: show(formatCurrency(stats?.revenue)), Icon: PaymentsIcon,    accent: true },
+    { label: 'Pendentes',           value: show(stats?.pending),                 Icon: PackageIcon,     accent: false },
+    { label: 'Entregues',           value: show(stats?.delivered),               Icon: CheckCircleIcon, accent: false },
   ];
 
   function formatDate(dateStr) {

@@ -1,21 +1,11 @@
 const express = require('express');
-const { body, validationResult } = require('express-validator');
+const { body } = require('express-validator');
+const { validate } = require('../middleware/validate');
 const { show, update } = require('../controllers/settingsController');
 const authMiddleware = require('../middleware/auth');
 const adminOnly = require('../middleware/adminOnly');
 
 const router = express.Router();
-
-// Como nas outras rotas, mas devolvendo também o campo: o painel marca o input
-// certo em vez de só mostrar a mensagem.
-function validate(req, res, next) {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    const [first] = errors.array();
-    return res.status(422).json({ message: first.msg, field: first.path });
-  }
-  next();
-}
 
 const hasStats = (_value, { req }) => req.body.social?.stats != null;
 

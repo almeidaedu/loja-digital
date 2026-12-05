@@ -288,40 +288,66 @@ antes da trilha de dinheiro.
 
 ### Fase 2: Borda da API
 
-**Status**: ⬜ Pendente
+**Status**: ✅ Concluída (2026-12-05)
 **Objetivo**: nenhum dado mal formado chega ao Prisma, e as rotas do admin vivem num
 lugar só e funcionam. (S-C1, S-C6, S-C7, S-I7, S-I11, S-M2 a S-M4, S-M9, S-M18, S-D4)
 **Dependências**: Fase 0.
 
 **Tarefas**:
-- [ ] T201 `server/src/middleware/validate.js` *(novo)*: `validate(req, res, next)` →
+- [x] T201 `server/src/middleware/validate.js` *(novo)*: `validate(req, res, next)` →
   422 `{ message, field }` com o primeiro erro (o formato do `settingsRoutes`, que o
   painel já consome) e `isCpf(value)` com dígitos verificadores.
   `productRoutes`, `authRoutes` e `settingsRoutes` trocam a cópia local por ele.
-- [ ] T202 `server/src/routes/cartRoutes.js`: `addItem` → `productId` int ≥1,
+- [x] T202 `server/src/routes/cartRoutes.js`: `addItem` → `productId` int ≥1,
   `quantity` int 1..20 (`toInt`), `size` opcional dentro da grade do `ProductDetail.jsx`.
   `updateItem` → `param('id')` int, `quantity` int 1..20. `removeItem` → `param('id')` int.
-- [ ] T203 `server/src/routes/orderRoutes.js`: `POST /` → `shippingAddress` com `cep`
+- [x] T203 `server/src/routes/orderRoutes.js`: `POST /` → `shippingAddress` com `cep`
   (8 dígitos), `street`, `number`, `city`, `state` (UF), `complement` opcional, todos
   com teto de tamanho (nomes conferidos no `Checkout.jsx`). `GET /:id` →
   `param('id').isUUID()`. Remove `/admin/all` e `/admin/:id/status`.
-- [ ] T204 `server/src/routes/paymentRoutes.js`: `orderId` `isUUID()` obrigatório;
+- [x] T204 `server/src/routes/paymentRoutes.js`: `orderId` `isUUID()` obrigatório;
   Pix com `payerCPF` (`isCpf`) e `payerEmail` `isEmail()` opcional;
   `status/:paymentId` só dígitos.
-- [ ] T205 `server/src/routes/adminRoutes.js` *(novo)*: `router.use(auth, adminOnly)`;
+- [x] T205 `server/src/routes/adminRoutes.js` *(novo)*: `router.use(auth, adminOnly)`;
   `GET /orders`, `PUT /orders/:id/status` (`isUUID` + status válido), `GET /stats`.
-- [ ] T206 `server/app.js`: monta `app.use('/api/admin', adminRoutes)` antes do
+- [x] T206 `server/app.js`: monta `app.use('/api/admin', adminRoutes)` antes do
   `settingsRoutes`, remove os três atalhos inline, acrescenta o 404 JSON para `/api/*`
   antes do `errorHandler`.
-- [ ] T207 `client/src/pages/admin/AdminOrders/AdminOrders.jsx:45` e
+- [x] T207 `client/src/pages/admin/AdminOrders/AdminOrders.jsx:45` e
   `AdminDashboard/AdminDashboard.jsx:35`: `/orders/admin/all` → `/admin/orders`.
-- [ ] T208 `server/src/controllers/cartController.js`: `addItem` com `upsert` +
+- [x] T208 `server/src/controllers/cartController.js`: `addItem` com `upsert` +
   `increment` (S-M1); `updateItem` confere estoque e devolve o item; `removeItem`
   404 quando não apagou nada.
-- [ ] T209 Testes: `server/test/validation.test.js` (critérios S-C1, S-C7, CPF
+- [x] T209 Testes: `server/test/validation.test.js` (critérios S-C1, S-C7, CPF
   inválido, e o mock do MP **não** chamado), `server/test/admin.test.js` (admin 200,
   cliente 403, rota antiga → 400, rota inexistente → 404 JSON), `server/test/cart.test.js`.
   No e2e, o fluxo admin Pedidos e Dashboard deixa de ser `fixme`.
+
+**Execução (2026-12-05)**
+- Verificação: servidor 70 testes (`validation` 32, `admin` 11, `cart` 9, mais `upload` e
+  `health`); cliente lint 0 erros / 16 warnings, 117 testes, build ok; e2e 9 passando + 3
+  `fixme`; screenshot da tela de Pedidos conferido.
+- Desvios do plano:
+  - `adminRoutes.js` põe `auth` + `adminOnly` em cada rota, não num `router.use`: o
+    roteador fica em `/api/admin`, que também tem `settings` e `uploads`, e um `use`
+    responderia 401/403 por eles.
+  - O endereço também exige `neighborhood` (o checkout já pedia). O pedido grava só os
+    campos conhecidos, com o CEP em 8 dígitos.
+  - A rota antiga `/api/orders/admin/all` responde 404 JSON, não 400: sem o `GET
+    /admin/all`, o caminho de dois segmentos não casa com `/:id`.
+  - A mais: `param('id')` inteiro em `PUT`/`DELETE /api/products/:id`; `query` validada
+    em `GET /api/admin/orders` (`limit` até 100); `PUT .../status` com pedido
+    inexistente → 404, não 500.
+  - P-I18: o Dashboard mostra "—" nos cards quando a API falha (`AdminDashboard.test.jsx`).
+  - Checkout mostra a mensagem do servidor nos 422 (CEP, UF, CPF) em vez da genérica.
+  - README: tabela da API atualizada (rotas de admin, corpos, formato de erro).
+- Fica para depois:
+  - Admin muda qualquer status para qualquer outro (ex.: `pending` → `approved` sem
+    pagamento): é a máquina de estados da Fase 3.
+  - `AdminOrders` busca 100 pedidos e filtra no navegador: paginação real na Fase 10.
+  - Pix com CPF inválido: o pedido é criado antes do 422 do pagamento e o carrinho
+    esvazia. Não piorou (antes o MP recusava no mesmo ponto); o pedido retomável é a
+    Fase 8 (P-C3).
 
 ### Fase 3: Enum de status e máquina de estados
 
@@ -592,7 +618,7 @@ promete o que as configurações não sustentam. (K-C1, K-C2, K-M31, P-I3)
 - [x] Fase 0 — Ferramentas de teste
 - [x] Fase 1 — Repositório honesto
 - [x] Fase 1b — Upload de fotos de produto
-- [ ] Fase 2 — Borda da API
+- [x] Fase 2 — Borda da API
 - [ ] Fase 3 — Enum e máquina de estados
 - [ ] Fase 4 — Webhook
 - [ ] Fase 5 — Criação de pagamento

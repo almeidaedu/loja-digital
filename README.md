@@ -255,25 +255,34 @@ Cada cliente tem sua própria conta MP. Basta trocar as variáveis `MP_ACCESS_TO
 ### Carrinho (auth obrigatório)
 ```
 GET    /api/cart
-POST   /api/cart/items         { product_id, quantity, size }
-PUT    /api/cart/items/:id     { quantity }
+POST   /api/cart/items         { productId, quantity (1-20), size (PP..GGG, padrão M) }
+PUT    /api/cart/items/:id     { quantity (1-20) }
 DELETE /api/cart/items/:id
 DELETE /api/cart
 ```
 
 ### Pedidos
 ```
-POST  /api/orders                         Cria pedido a partir do carrinho
-GET   /api/orders                         Meus pedidos
-GET   /api/orders/:id                     Pedido individual
-GET   /api/orders/admin/all               [Admin] Todos os pedidos
-PUT   /api/orders/admin/:id/status        [Admin] Atualizar status
+POST  /api/orders                 { shippingAddress: { cep, street, number, complement?, neighborhood, city, state } }
+GET   /api/orders                 Meus pedidos
+GET   /api/orders/:id             Pedido individual (UUID)
 ```
+
+### Admin (auth + papel admin)
+```
+GET   /api/admin/orders?status&page&limit   Todos os pedidos (limit até 100)
+PUT   /api/admin/orders/:id/status          { status }
+GET   /api/admin/stats                      Totais do dashboard
+PUT   /api/admin/settings                   Configurações da loja
+POST  /api/admin/uploads/products           Foto de produto (multipart, campo "image")
+```
+
+Dado inválido responde `422 { message, field }`; rota inexistente em `/api`, `404 { message }`.
 
 ### Pagamento
 ```
-POST  /api/payments/preference   Checkout Pro → { initPoint, sandboxInitPoint }
-POST  /api/payments/pix          Pix → { qrCode, qrCodeBase64, pixCopyPaste }
+POST  /api/payments/preference   { orderId } → Checkout Pro { initPoint, sandboxInitPoint }
+POST  /api/payments/pix          { orderId, payerCPF, payerEmail? } → { qrCode, qrCodeBase64, pixCopyPaste }
 GET   /api/payments/status/:id   Polling de status do pagamento
 POST  /api/payments/webhook      Webhook IPN (verificação HMAC automática)
 ```

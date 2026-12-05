@@ -6,7 +6,9 @@ const VALID_STATUSES = ['pending', 'waiting_payment', 'approved', 'in_process', 
 
 async function createOrder(req, res, next) {
   try {
-    const { shippingAddress } = req.body;
+    // Validado em `orderRoutes.js`; grava só os campos conhecidos.
+    const { cep, street, number, complement, neighborhood, city, state } = req.body.shippingAddress;
+    const shippingAddress = { cep, street, number, complement: complement || '', neighborhood, city, state };
 
     const cartItems = await prisma.cartItem.findMany({
       where: { userId: req.user.id, product: { active: true } },
@@ -103,6 +105,7 @@ async function getOneOrder(req, res, next) {
 
 async function adminGetAll(req, res, next) {
   try {
+    // Já convertidos para inteiro em `adminRoutes.js`.
     const { status, page = 1, limit = 20 } = req.query;
 
     const where = status ? { status } : {};
@@ -111,8 +114,8 @@ async function adminGetAll(req, res, next) {
       prisma.order.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        skip: (parseInt(page) - 1) * parseInt(limit),
-        take: parseInt(limit),
+        skip: (page - 1) * limit,
+        take: limit,
         include: {
           user: { select: { name: true, email: true } },
         },
@@ -126,7 +129,7 @@ async function adminGetAll(req, res, next) {
       customerEmail: user.email,
     }));
 
-    res.json({ orders: result, total, page: parseInt(page), limit: parseInt(limit) });
+    res.json({ orders: result, total, page, limit });
   } catch (err) {
     next(err);
   }
@@ -157,20 +160,18 @@ async function getStats(req, res, next) {
 
 async function updateStatus(req, res, next) {
   try {
-    const { status } = req.body;
-    if (!VALID_STATUSES.includes(status)) {
-      return res.status(400).json({ message: 'Status inválido.' });
-    }
-
-    const order = await prisma.order.update({
+    // `status` e `id` validados em `adminRoutes.js`.
+    const { count } = await prisma.order.updateMany({
       where: { id: req.params.id },
-      data: { status },
+      data: { status: req.body.status },
     });
+    if (count === 0) return res.status(404).json({ message: 'Pedido não encontrado.' });
 
+    const order = await prisma.order.findUnique({ where: { id: req.params.id } });
     res.json({ order });
   } catch (err) {
     next(err);
   }
 }
 
-module.exports = { createOrder, getMyOrders, getOneOrder, adminGetAll, getStats, updateStatus };
+module.exports = { createOrder, getMyOrders, getOneOrder, adminGetAll, getStats, updateStatus, VALID_STATUSES };

@@ -42,7 +42,7 @@ export default function AdminOrders() {
 
   useEffect(() => {
     api
-      .get('/orders/admin/all')
+      .get('/admin/orders?limit=100')
       .then((r) => {
         const list = Array.isArray(r.data) ? r.data : r.data.orders ?? [];
         setOrders(list);

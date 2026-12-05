@@ -8,6 +8,11 @@ import { formatCurrency } from '../../utils/formatCurrency';
 import { LockIcon, BoltIcon } from '../../components/ui/Icons';
 import './Checkout.css';
 
+// Dado recusado pelo servidor (422: CEP, UF, CPF...) tem mensagem própria, que
+// diz o que corrigir. Qualquer outra falha fica com a mensagem genérica.
+const validationMessage = (err) =>
+  err.response?.status === 422 ? err.response.data?.message : undefined;
+
 const INITIAL_ADDRESS = {
   cep: '',
   street: '',
@@ -62,8 +67,8 @@ export default function Checkout() {
           ? prefData.sandboxInitPoint
           : prefData.initPoint;
       window.location.href = initPoint;
-    } catch {
-      setPayError('Não foi possível iniciar o pagamento. Tente novamente ou escolha outra forma de pagamento.');
+    } catch (err) {
+      setPayError(validationMessage(err) ?? 'Não foi possível iniciar o pagamento. Tente novamente ou escolha outra forma de pagamento.');
       setLoading(false);
     }
   }
@@ -84,8 +89,8 @@ export default function Checkout() {
         payerEmail: pixForm.payerEmail,
       });
       navigate('/pagamento/pendente', { state: { pixData } });
-    } catch {
-      setPayError('Não foi possível gerar o QR Code Pix. Tente novamente ou escolha outra forma de pagamento.');
+    } catch (err) {
+      setPayError(validationMessage(err) ?? 'Não foi possível gerar o QR Code Pix. Tente novamente ou escolha outra forma de pagamento.');
       setLoading(false);
     }
   }

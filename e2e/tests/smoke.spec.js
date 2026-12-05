@@ -105,6 +105,40 @@ test('admin criado pelo seed entra no painel', async ({ page }) => {
   await expect(page.locator('.admin-logo-short')).toHaveText('CC');
 });
 
+// S-C6: com as rotas do admin no lugar certo, o painel mostra o pedido de um
+// cliente e muda o status dele.
+test('admin vê o pedido no Dashboard e em Pedidos e muda o status', async ({ page, request }) => {
+  await createCustomer(request); // o `request` fica com o cookie da conta nova
+  const { products } = await (await request.get('/api/products?limit=1')).json();
+  expect((await request.post('/api/cart/items', { data: { productId: products[0].id, quantity: 1 } })).status()).toBe(201);
+  const created = await request.post('/api/orders', {
+    data: {
+      shippingAddress: {
+        cep: '01310-100', street: 'Avenida Paulista', number: '1000',
+        neighborhood: 'Bela Vista', city: 'São Paulo', state: 'SP',
+      },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const { order } = await created.json();
+  const shortId = `#${order.id.slice(0, 8).toUpperCase()}`;
+
+  await loginThroughUi(page, ADMIN);
+  await page.goto('/admin');
+  const totalCard = page.locator('.stat-card', { hasText: 'Total de Pedidos' });
+  await expect(totalCard.locator('.stat-value')).toHaveText(/^\d+$/);
+  await expect(page.getByRole('cell', { name: shortId })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Pedidos' }).click();
+  const row = page.getByRole('row', { name: new RegExp(shortId) });
+  await expect(row).toContainText('Cliente E2E');
+
+  const saved = page.waitForResponse((r) => r.url().includes(`/api/admin/orders/${order.id}/status`));
+  await row.getByRole('combobox').selectOption('shipped');
+  expect((await saved).status()).toBe(200);
+  await expect(row.locator('.badge')).toHaveText('Enviado');
+});
+
 // PNG 2×2 de verdade, para o sharp decodificar no servidor.
 const PNG_2X2 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWM4Y2x8xtiYAUIBACPqBMlwUmUNAAAAAElFTkSuQmCC',
@@ -144,7 +178,6 @@ test('admin cadastra produto com foto enviada e ela aparece na loja', async ({ p
 
 // Fluxos quebrados conhecidos. Cada um vira teste de verdade na fase do plano de
 // saneamento que o conserta (docs/plans/20261205141500-saneamento-pos-auditoria-plan.md).
-test.fixme('admin: Pedidos e Dashboard carregam (S-C6, Fase 2)', async () => {});
 test.fixme('conta: troca de senha funciona (P-C2, Fase 7)', async () => {});
 test.fixme('checkout: Pix recusado permite pagar o mesmo pedido (P-C3, Fase 8)', async () => {});
 test.fixme('retorno do MP em /pagamento/pendente sem state mostra o pedido (P-C4, Fase 8)', async () => {});

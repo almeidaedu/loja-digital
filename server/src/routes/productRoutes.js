@@ -1,18 +1,12 @@
 const express = require('express');
-const { body, validationResult } = require('express-validator');
+const { body, param } = require('express-validator');
+const { validate } = require('../middleware/validate');
 const { getFeatured, getAll, getOne, adminGetAll, create, update, remove } = require('../controllers/productController');
 const authMiddleware = require('../middleware/auth');
 const adminOnly = require('../middleware/adminOnly');
 
 const router = express.Router();
 
-function validate(req, res, next) {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(422).json({ message: errors.array()[0].msg });
-  }
-  next();
-}
 
 // Inputs de formulário chegam como string — as regras convertem para os tipos do schema
 const optionalFields = [
@@ -47,7 +41,9 @@ router.get('/', getAll);
 router.get('/admin/all', authMiddleware, adminOnly, adminGetAll);
 router.get('/:slug', getOne);
 router.post('/', authMiddleware, adminOnly, createRules, validate, create);
-router.put('/:id', authMiddleware, adminOnly, updateRules, validate, update);
-router.delete('/:id', authMiddleware, adminOnly, remove);
+const idParam = param('id').isInt({ min: 1 }).withMessage('Produto inválido.').toInt();
+
+router.put('/:id', authMiddleware, adminOnly, idParam, updateRules, validate, update);
+router.delete('/:id', authMiddleware, adminOnly, idParam, validate, remove);
 
 module.exports = router;

@@ -13,6 +13,7 @@ const orderRoutes = require('./src/routes/orderRoutes');
 const paymentRoutes = require('./src/routes/paymentRoutes');
 const settingsRoutes = require('./src/routes/settingsRoutes');
 const uploadRoutes = require('./src/routes/uploadRoutes');
+const adminRoutes = require('./src/routes/adminRoutes');
 const { UPLOAD_DIR } = require('./src/services/imageStorage');
 const errorHandler = require('./src/middleware/errorHandler');
 
@@ -52,19 +53,15 @@ app.use('/api/cart', cartRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/admin/uploads', uploadRoutes);
+app.use('/api/admin', adminRoutes);
 // GET /api/settings (público) e PUT /api/admin/settings (admin)
 app.use('/api', settingsRoutes);
 
-// Atalhos de admin — reaproveitam os métodos do orderController diretamente
-const authMiddleware = require('./src/middleware/auth');
-const adminOnly = require('./src/middleware/adminOnly');
-const { adminGetAll, getStats, updateStatus } = require('./src/controllers/orderController');
-app.get('/api/admin/orders', authMiddleware, adminOnly, adminGetAll);
-app.put('/api/admin/orders/:id/status', authMiddleware, adminOnly, updateStatus);
-app.get('/api/admin/stats', authMiddleware, adminOnly, getStats);
-
 // Health check
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
+
+// Rota de API inexistente responde JSON, não a página HTML do Express.
+app.use('/api', (_req, res) => res.status(404).json({ message: 'Rota não encontrada.' }));
 
 // Erro centralizado — deve ser o último middleware
 app.use(errorHandler);
