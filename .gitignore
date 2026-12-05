@@ -8,3 +8,6 @@ client/public/images/products/
 *-lock.json
 e2e/results/
 e2e/playwright-report/
+# Fotos enviadas pelo painel (server/uploads por padrão)
+server/uploads/
+e2e/.uploads/

@@ -11,6 +11,11 @@ export default defineConfig({
         target: process.env.API_PROXY_TARGET || 'http://localhost:3001',
         changeOrigin: true,
       },
+      // Fotos enviadas pelo painel, servidas pelo Express.
+      '/uploads': {
+        target: process.env.API_PROXY_TARGET || 'http://localhost:3001',
+        changeOrigin: true,
+      },
     },
   },
   test: {

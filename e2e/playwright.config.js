@@ -52,6 +52,8 @@ export default defineConfig({
         ADMIN_EMAIL: ADMIN.email,
         ADMIN_PASSWORD: ADMIN.password,
         NODE_ENV: 'test',
+        // Fotos enviadas pelo admin nos testes: fora de server/uploads.
+        UPLOAD_DIR: path.join(here, '.uploads'),
       },
     },
     {

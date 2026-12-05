@@ -1,4 +1,5 @@
 const prisma = require('../config/database');
+const { removeProductImage } = require('../services/imageStorage');
 
 function buildSlug(name) {
   return name
@@ -148,11 +149,21 @@ async function update(req, res, next) {
       ...(active !== undefined && { active }),
     };
 
+    const id = parseInt(req.params.id);
+    const previous = imageUrl !== undefined
+      ? await prisma.product.findUnique({ where: { id }, select: { imageUrl: true } })
+      : null;
+
     const product = await prisma.product.update({
-      where: { id: parseInt(req.params.id) },
+      where: { id },
       data,
       ...productWithCategory,
     });
+
+    // Trocou ou tirou a foto: a antiga sai do disco (só se veio de upload).
+    if (previous && previous.imageUrl !== product.imageUrl) {
+      await removeProductImage(previous.imageUrl);
+    }
     res.json({ product: formatProduct(product) });
   } catch (err) {
     next(err);

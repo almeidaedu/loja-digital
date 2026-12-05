@@ -12,6 +12,8 @@ const cartRoutes = require('./src/routes/cartRoutes');
 const orderRoutes = require('./src/routes/orderRoutes');
 const paymentRoutes = require('./src/routes/paymentRoutes');
 const settingsRoutes = require('./src/routes/settingsRoutes');
+const uploadRoutes = require('./src/routes/uploadRoutes');
+const { UPLOAD_DIR } = require('./src/services/imageStorage');
 const errorHandler = require('./src/middleware/errorHandler');
 
 const app = express();
@@ -32,6 +34,16 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
+// Fotos enviadas pelo painel. O nome é um UUID novo a cada envio, então o
+// arquivo nunca muda e pode ficar em cache. `cross-origin` libera a vitrine em
+// outro domínio (o helmet trava em same-origin por padrão).
+app.use('/uploads', express.static(UPLOAD_DIR, {
+  immutable: true,
+  maxAge: '365d',
+  index: false,
+  setHeaders: (res) => res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin'),
+}));
+
 // Rotas
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
@@ -39,6 +51,7 @@ app.use('/api/categories', categoryRoutes);
 app.use('/api/cart', cartRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/admin/uploads', uploadRoutes);
 // GET /api/settings (público) e PUT /api/admin/settings (admin)
 app.use('/api', settingsRoutes);
 

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import api from '../../../services/api';
+import { categoryService } from '../../../services/categoryService';
+import { uploadService } from '../../../services/uploadService';
+import ProductImageField from './ProductImageField';
 import { formatCurrency } from '../../../utils/formatCurrency';
 import { CheckCircleIcon, CancelIcon } from '../../../components/ui/Icons';
 import './AdminProducts.css';
@@ -42,6 +45,7 @@ function toFormValues(p) {
 
 function ProductForm({ initial, categories, onSave, onCancel, saving, saveError }) {
   const [form, setForm] = useState(initial ?? EMPTY_FORM);
+  const [imageFile, setImageFile] = useState(null);
 
   function handleChange(e) {
     const { name, value, type, checked } = e.target;
@@ -53,15 +57,16 @@ function ProductForm({ initial, categories, onSave, onCancel, saving, saveError 
 
   function handleSubmit(e) {
     e.preventDefault();
-    onSave(form);
+    onSave(form, imageFile);
   }
 
   return (
     <form onSubmit={handleSubmit} className="product-form" noValidate>
       <div className="product-form-grid">
         <div className="form-group" style={{ gridColumn: 'span 2' }}>
-          <label className="form-label">Nome do produto *</label>
+          <label className="form-label" htmlFor="product-name">Nome do produto *</label>
           <input
+            id="product-name"
             name="name"
             className="form-input"
             placeholder="Ex: Camisa Flamengo 2024"
@@ -72,8 +77,9 @@ function ProductForm({ initial, categories, onSave, onCancel, saving, saveError 
         </div>
 
         <div className="form-group">
-          <label className="form-label">Categoria *</label>
+          <label className="form-label" htmlFor="product-categoryId">Categoria *</label>
           <select
+            id="product-categoryId"
             name="categoryId"
             className="form-input"
             value={form.categoryId}
@@ -88,8 +94,9 @@ function ProductForm({ initial, categories, onSave, onCancel, saving, saveError 
         </div>
 
         <div className="form-group">
-          <label className="form-label">Preço atual (R$) *</label>
+          <label className="form-label" htmlFor="product-price">Preço atual (R$) *</label>
           <input
+            id="product-price"
             name="price"
             type="number"
             step="0.01"
@@ -103,8 +110,9 @@ function ProductForm({ initial, categories, onSave, onCancel, saving, saveError 
         </div>
 
         <div className="form-group">
-          <label className="form-label">Preço original (R$)</label>
+          <label className="form-label" htmlFor="product-originalPrice">Preço original (R$)</label>
           <input
+            id="product-originalPrice"
             name="originalPrice"
             type="number"
             step="0.01"
@@ -117,8 +125,9 @@ function ProductForm({ initial, categories, onSave, onCancel, saving, saveError 
         </div>
 
         <div className="form-group">
-          <label className="form-label">Estoque</label>
+          <label className="form-label" htmlFor="product-stock">Estoque</label>
           <input
+            id="product-stock"
             name="stock"
             type="number"
             min="0"
@@ -130,8 +139,9 @@ function ProductForm({ initial, categories, onSave, onCancel, saving, saveError 
         </div>
 
         <div className="form-group">
-          <label className="form-label">Badge</label>
+          <label className="form-label" htmlFor="product-badge">Badge</label>
           <select
+            id="product-badge"
             name="badge"
             className="form-input"
             value={form.badge}
@@ -143,20 +153,20 @@ function ProductForm({ initial, categories, onSave, onCancel, saving, saveError 
           </select>
         </div>
 
-        <div className="form-group" style={{ gridColumn: 'span 2' }}>
-          <label className="form-label">URL da imagem</label>
-          <input
-            name="imageUrl"
-            className="form-input"
-            placeholder="https://..."
-            value={form.imageUrl}
-            onChange={handleChange}
-          />
-        </div>
+        <ProductImageField
+          imageUrl={form.imageUrl}
+          file={imageFile}
+          onSelect={setImageFile}
+          onRemove={() => {
+            setImageFile(null);
+            setForm((prev) => ({ ...prev, imageUrl: '' }));
+          }}
+        />
 
         <div className="form-group" style={{ gridColumn: 'span 2' }}>
-          <label className="form-label">Descrição</label>
+          <label className="form-label" htmlFor="product-description">Descrição</label>
           <textarea
+            id="product-description"
             name="description"
             className="form-input"
             rows={3}
@@ -219,7 +229,7 @@ export default function AdminProducts() {
   useEffect(() => {
     Promise.all([
       api.get('/products/admin/all?limit=100').then((r) => r.data.products ?? []),
-      api.get('/categories').then((r) => r.data),
+      categoryService.getAll().then((d) => d.categories ?? []),
     ])
       .then(([prods, cats]) => {
         setProducts(prods);
@@ -247,7 +257,7 @@ export default function AdminProducts() {
     setSaveError('');
   }
 
-  async function handleSave(formData) {
+  async function handleSave(formData, imageFile) {
     if (!formData.name || !formData.price || !formData.categoryId) {
       setSaveError('Nome, preço e categoria são obrigatórios.');
       return;
@@ -255,13 +265,17 @@ export default function AdminProducts() {
     setSaving(true);
     setSaveError('');
     try {
+      // Foto nova sobe primeiro; o produto é salvo já com o endereço dela.
+      const payload = imageFile
+        ? { ...formData, imageUrl: await uploadService.uploadProductImage(imageFile) }
+        : formData;
       if (editingProduct) {
-        const { data } = await api.put(`/products/${editingProduct.id}`, formData);
+        const { data } = await api.put(`/products/${editingProduct.id}`, payload);
         setProducts((prev) =>
           prev.map((p) => (p.id === editingProduct.id ? (data.product ?? data) : p))
         );
       } else {
-        const { data } = await api.post('/products', formData);
+        const { data } = await api.post('/products', payload);
         setProducts((prev) => [data.product ?? data, ...prev]);
       }
       closeModal();

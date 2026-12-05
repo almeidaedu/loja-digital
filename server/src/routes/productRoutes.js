@@ -21,6 +21,11 @@ const optionalFields = [
   body('badge').optional({ values: 'falsy' }).isIn(['best_seller', 'urgency', 'new']).withMessage('Badge inválido.'),
   body('featured').optional().isBoolean({ loose: true }).toBoolean(),
   body('active').optional().isBoolean({ loose: true }).toBoolean(),
+  // Foto enviada pelo painel, arquivo da própria vitrine ou endereço https.
+  // Vazio limpa a imagem.
+  body('imageUrl').optional({ values: 'falsy' }).isString().withMessage('Imagem inválida.').trim()
+    .isLength({ max: 500 }).withMessage('Endereço da imagem longo demais.')
+    .matches(/^(\/uploads\/products\/|\/images\/|https:\/\/)/).withMessage('Imagem inválida: envie um arquivo pelo painel.'),
 ];
 
 const createRules = [

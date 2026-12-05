@@ -105,10 +105,46 @@ test('admin criado pelo seed entra no painel', async ({ page }) => {
   await expect(page.locator('.admin-logo-short')).toHaveText('CC');
 });
 
+// PNG 2×2 de verdade, para o sharp decodificar no servidor.
+const PNG_2X2 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWM4Y2x8xtiYAUIBACPqBMlwUmUNAAAAAElFTkSuQmCC',
+  'base64',
+);
+
+// P-C1 (modal quebrado) e Fase 1b (upload): o admin cadastra um produto com
+// foto e a foto aparece na página dele, servida pelo próprio servidor.
+test('admin cadastra produto com foto enviada e ela aparece na loja', async ({ page, request }) => {
+  await loginThroughUi(page, ADMIN);
+  await page.goto('/admin/produtos');
+  await page.getByRole('button', { name: '+ Novo Produto' }).click();
+
+  const name = `Camisa Upload ${Date.now()}`;
+  await page.getByLabel('Nome do produto *').fill(name);
+  await page.getByLabel('Categoria *').selectOption({ index: 1 });
+  await page.getByLabel('Preço atual (R$) *').fill('129.90');
+  await page.getByLabel('Estoque').fill('5');
+  await page.getByLabel('Foto').setInputFiles({ name: 'foto.png', mimeType: 'image/png', buffer: PNG_2X2 });
+  await expect(page.getByAltText('Prévia da foto do produto')).toHaveAttribute('src', /^blob:/);
+  await page.screenshot({ path: test.info().outputPath('modal-com-previa.png') });
+
+  const saved = page.waitForResponse((r) => r.url().includes('/api/products') && r.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Salvar Produto' }).click();
+  const { product } = await (await saved).json();
+  expect(product.imageUrl).toMatch(/^\/uploads\/products\/[0-9a-f-]{36}\.webp$/);
+  await expect(page.getByRole('cell', { name })).toBeVisible();
+
+  await page.goto(`/produtos/${product.slug}`);
+  const img = page.locator('img.detail-img');
+  await expect(img).toHaveAttribute('src', product.imageUrl);
+  await expect.poll(() => img.evaluate((el) => el.complete && el.naturalWidth)).toBe(2);
+
+  const file = await request.get(product.imageUrl);
+  expect(file.headers()['content-type']).toBe('image/webp');
+});
+
 // Fluxos quebrados conhecidos. Cada um vira teste de verdade na fase do plano de
 // saneamento que o conserta (docs/plans/20261205141500-saneamento-pos-auditoria-plan.md).
 test.fixme('admin: Pedidos e Dashboard carregam (S-C6, Fase 2)', async () => {});
-test.fixme('admin: modal de novo produto abre com categorias (P-C1, Fase 7)', async () => {});
 test.fixme('conta: troca de senha funciona (P-C2, Fase 7)', async () => {});
 test.fixme('checkout: Pix recusado permite pagar o mesmo pedido (P-C3, Fase 8)', async () => {});
 test.fixme('retorno do MP em /pagamento/pendente sem state mostra o pedido (P-C4, Fase 8)', async () => {});

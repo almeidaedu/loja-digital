@@ -1,5 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import dotenv from 'dotenv';
+import os from 'node:os';
+import path from 'node:path';
 
 dotenv.config();
 
@@ -23,6 +25,8 @@ export default defineConfig({
       DATABASE_URL: testUrl,
       MP_WEBHOOK_SECRET: 'segredo-de-teste',
       JWT_SECRET: 'jwt-de-teste',
+      // Uploads dos testes fora do repositório; cada arquivo de teste limpa a sua.
+      UPLOAD_DIR: path.join(os.tmpdir(), 'loja-digital-test-uploads'),
     },
     // Um banco só para todos os arquivos: em paralelo, um truncate apagaria o
     // que o outro arquivo acabou de criar.
