@@ -21,4 +21,4 @@ function computeOrderTotals(items, shippingSettings) {
   };
 }
 
-module.exports = { computeOrderTotals };
+module.exports = { computeOrderTotals, toCents };

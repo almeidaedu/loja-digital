@@ -42,9 +42,7 @@ export async function createProduct({ price = 100, stock = 10, active = true, ..
 }
 
 // Headers de uma notificação do Mercado Pago assinada com o secret de teste, no
-// formato real da documentação: `ts=<segundos>,v1=<hmac>`, separado por
-// vírgula. O `mpSignatureVerify.js` atual separa por `;` e recusa isso: é o
-// achado S-C8, corrigido na Fase 4 do plano de saneamento.
+// formato real da documentação: `ts=<segundos>,v1=<hmac>`, separado por vírgula.
 export function signWebhook(dataId, { secret = process.env.MP_WEBHOOK_SECRET, ts = Math.floor(Date.now() / 1000), requestId = crypto.randomUUID() } = {}) {
   const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
   const v1 = crypto.createHmac('sha256', secret).update(manifest).digest('hex');

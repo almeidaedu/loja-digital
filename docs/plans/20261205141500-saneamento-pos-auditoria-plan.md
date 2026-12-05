@@ -419,7 +419,7 @@ lugar só e funcionam. (S-C1, S-C6, S-C7, S-I7, S-I11, S-M2 a S-M4, S-M9, S-M18,
 
 ### Fase 4: Webhook fail-closed e idempotente
 
-**Status**: ⬜ Pendente
+**Status**: ✅ Concluída (2026-12-05)
 **Objetivo**: cada pagamento muda o pedido e o estoque no máximo uma vez, e nada se
 perde em silêncio. (S-C2, S-C3, S-C5, S-I1, S-I2, S-I3, S-I4, S-I5)
 **Dependências**: Fase 3.
@@ -436,29 +436,59 @@ recebe 401** e nenhum pedido é aprovado. O que a documentação diz:
 O `signWebhook` do `test/helpers.mjs` já gera o formato real.
 
 **Tarefas**:
-- [ ] T400 `server/src/utils/mpSignatureVerify.js`: separar por `,`, aparar espaços,
+- [x] T400 `server/src/utils/mpSignatureVerify.js`: separar por `,`, aparar espaços,
   `data.id` da query string em minúsculas. Teste com um par header/secret conhecido.
-- [ ] T401 `server/src/utils/mpSignatureVerify.js`:
+- [x] T401 `server/src/utils/mpSignatureVerify.js`:
   `verifyMpSignature(xSignature, xRequestId, dataId, now = Date.now())` devolve `false`
   se faltar algum argumento, se `|now - ts| > 5 min` ou se os tamanhos diferirem
   (antes do `timingSafeEqual`).
-- [ ] T402 `server/src/controllers/paymentController.js` `webhook`: sem secret, header
+- [x] T402 `server/src/controllers/paymentController.js` `webhook`: sem secret, header
   ou assinatura válida → 401. `type !== 'payment'` → 200. Pedido inexistente → 200 com
   log. Erro inesperado → 500, para o MP reenviar.
-- [ ] T403 Mesmo arquivo: mapa MP → status (`approved`/`authorized` → `approved`;
+- [x] T403 Mesmo arquivo: mapa MP → status (`approved`/`authorized` → `approved`;
   `refunded`; `charged_back`; `cancelled`; `rejected`; `in_process`; `pending` →
   `waiting_payment`). Aplica só se `canTransition(atual, novo, 'webhook')`. Ignora
   notificação cujo `payment.id` não é o `order.paymentId` atual, salvo se ela aprova
   um pedido pagável.
-- [ ] T404 Mesmo arquivo: na transação, `transition()`; só se `count === 1` baixa o
+- [x] T404 Mesmo arquivo: na transação, `transition()`; só se `count === 1` baixa o
   estoque com `updateMany({ where: { id, stock: { gte: qty } } })` por item, pulando
   `productId` nulo. Algum `count === 0` → o pedido vai para `stock_review`.
-- [ ] T405 Mesmo arquivo: `transaction_amount` em centavos ≠ `toCents(order.totalAmount)`
+- [x] T405 Mesmo arquivo: `transaction_amount` em centavos ≠ `toCents(order.totalAmount)`
   ou `currency_id !== 'BRL'` → não aprova; o pedido vai para `stock_review`, com log.
-- [ ] T406 Testes: `server/test/webhook.test.js` com payloads assinados pelo secret de
+- [x] T406 Testes: `server/test/webhook.test.js` com payloads assinados pelo secret de
   teste. 3 notificações (sequenciais e em `Promise.all`) → estoque baixa uma vez;
   `cancelled` depois de `approved` → continua `approved`; sem header → 401; `ts` velho
   → 401; erro do Prisma simulado → 500; valor divergente → `stock_review`.
+
+**Execução (2026-12-05)**
+- `mpSignatureVerify.js`:
+  - separa por vírgula e apara espaços;
+  - põe `data.id` em minúsculas no manifesto;
+  - janela de 5 min nos dois sentidos, com `ts` em segundos ou milissegundos;
+  - confere o tamanho antes do `timingSafeEqual`.
+- `services/paymentNotification.js` *(novo)*: `applyPayment(payment)` concentra as
+  regras, e o controller só faz a portaria (401/400/200/500).
+  - Aprovação e baixa de estoque na mesma transação.
+  - Faltou estoque em qualquer item: a transação volta inteira, nenhum item é
+    baixado, e o pedido vai para `stock_review` numa segunda transação.
+  - Mapa MP → status também cobre `in_mediation` → `in_process`.
+  - Status desconhecido é ignorado, com log.
+- Valor pago = `transaction_amount + shipping_amount`: no Checkout Pro o frete vem
+  separado. **A conferir no sandbox:** se o MP incluir juros de parcelamento no
+  `transaction_amount`, o pedido cai em `stock_review` por engano.
+- A mais: `notification_url` com `?source_news=webhooks` (sem o IPN antigo, que não
+  é assinado) também no Pix. Antes o Pix não mandava `notification_url` e só
+  notificava se o webhook estivesse configurado no painel do MP.
+- Verificação:
+  - Servidor: 131 testes (`webhook` 30, entre eles 3 notificações simultâneas →
+    estoque baixa uma vez). e2e 9 passando + 3 `fixme`.
+  - Contra o servidor de desenvolvimento: sem assinatura → 401; assinatura real
+    com vírgula → passa da portaria (500 da consulta ao MP do pagamento fictício);
+    formato antigo com `;` → 401; `merchant_order` → 200.
+- Não deu para testar com o MP de verdade:
+  - O `MP_ACCESS_TOKEN` do `server/.env` tem 33 caracteres, curto demais para um
+    token de teste do MP. Parece placeholder.
+  - Sem um endereço público (túnel), o MP não alcança `localhost` para notificar.
 
 ### Fase 5: Criação de pagamento segura
 
@@ -656,7 +686,7 @@ promete o que as configurações não sustentam. (K-C1, K-C2, K-M31, P-I3)
 - [x] Fase 1b — Upload de fotos de produto
 - [x] Fase 2 — Borda da API
 - [x] Fase 3 — Enum e máquina de estados
-- [ ] Fase 4 — Webhook
+- [x] Fase 4 — Webhook
 - [ ] Fase 5 — Criação de pagamento
 - [ ] Fase 6 — Configuração, erros e limites
 - [ ] Fase 7 — Conta e sessão

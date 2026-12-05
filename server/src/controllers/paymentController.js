@@ -3,6 +3,7 @@ const mpClient = require('../config/mercadopago');
 const prisma = require('../config/database');
 const { getSettings } = require('../services/settings');
 const { verifyMpSignature } = require('../utils/mpSignatureVerify');
+const { applyPayment } = require('../services/paymentNotification');
 
 // Nome que aparece na fatura do cartão. Vinha cravado como 'CAMPO CHEIO'; agora é
 // a marca configurada no painel. O MP aceita até 22 caracteres.
@@ -10,6 +11,11 @@ async function statementDescriptor() {
   const { brand } = await getSettings();
   return brand.name.toUpperCase().slice(0, 22);
 }
+
+// Endereço do webhook. `source_news=webhooks`: só notificações assinadas, sem o
+// IPN antigo (que não traz x-signature e seria recusado).
+const notificationUrl = () =>
+  `${process.env.API_URL || `http://localhost:${process.env.PORT || 3001}`}/api/payments/webhook?source_news=webhooks`;
 
 async function createPreference(req, res, next) {
   try {
@@ -50,7 +56,7 @@ async function createPreference(req, res, next) {
         auto_return: 'approved',
         external_reference: orderId,
         statement_descriptor: descriptor,
-        notification_url: `${process.env.API_URL || `http://localhost:${process.env.PORT || 3001}`}/api/payments/webhook`,
+        notification_url: notificationUrl(),
       },
     });
 
@@ -91,6 +97,8 @@ async function createPix(req, res, next) {
         },
         external_reference: orderId,
         statement_descriptor: descriptor,
+        // Sem isto, o Pix só notificava se o webhook estivesse configurado no painel do MP.
+        notification_url: notificationUrl(),
       },
     });
 
@@ -137,67 +145,42 @@ async function getStatus(req, res, next) {
   }
 }
 
+// Notificação do Mercado Pago. Fail-closed: sem secret ou com assinatura
+// inválida, nada é processado (401). Erro inesperado → 500, para o MP reenviar
+// (ele tenta de novo a cada 15 min); responder 200 num erro perdia o pagamento.
 async function webhook(req, res) {
+  // `data.id` vem da query string, que é o que o MP assina.
+  const dataId = req.query['data.id'];
+
+  if (!process.env.MP_WEBHOOK_SECRET) {
+    console.error('[webhook] MP_WEBHOOK_SECRET não configurado: notificação recusada.');
+    return res.sendStatus(401);
+  }
+  if (!verifyMpSignature(req.headers['x-signature'], req.headers['x-request-id'], dataId)) {
+    console.warn('[webhook] Assinatura inválida ou ausente.');
+    return res.sendStatus(401);
+  }
+
+  let body = {};
   try {
-    const xSignature = req.headers['x-signature'];
-    const xRequestId = req.headers['x-request-id'];
+    if (req.body?.length) body = JSON.parse(req.body.toString('utf8'));
+  } catch {
+    return res.sendStatus(400);
+  }
 
-    let body;
-    try {
-      body = JSON.parse(req.body.toString('utf8'));
-    } catch {
-      return res.sendStatus(400);
+  const type = body.type ?? req.query.type;
+  if (type !== 'payment') return res.sendStatus(200);
+
+  try {
+    const mpPayment = await new Payment(mpClient).get({ id: dataId });
+    const result = await applyPayment(mpPayment);
+    if (result.outcome !== 'aplicado') {
+      console.info(`[webhook] pagamento ${dataId}: ${result.outcome}`, result.orderId ?? '');
     }
-
-    const dataId = body?.data?.id;
-
-    if (process.env.MP_WEBHOOK_SECRET && xSignature && xRequestId) {
-      const valid = verifyMpSignature(xSignature, xRequestId, String(dataId));
-      if (!valid) {
-        console.warn('[webhook] Assinatura inválida');
-        return res.sendStatus(401);
-      }
-    }
-
-    if (body.type !== 'payment' || !dataId) return res.sendStatus(200);
-
-    const payment = new Payment(mpClient);
-    const mpPayment = await payment.get({ id: dataId });
-
-    const orderId = mpPayment.external_reference;
-    if (!orderId) return res.sendStatus(200);
-
-    const statusMap = {
-      approved: 'approved',
-      rejected: 'rejected',
-      cancelled: 'cancelled',
-      in_process: 'in_process',
-      pending: 'waiting_payment',
-      authorized: 'approved',
-    };
-    const newStatus = statusMap[mpPayment.status] || 'in_process';
-
-    await prisma.$transaction(async (tx) => {
-      await tx.order.update({
-        where: { id: orderId },
-        data: { status: newStatus, paymentId: String(dataId) },
-      });
-
-      if (mpPayment.status === 'approved') {
-        const items = await tx.orderItem.findMany({ where: { orderId } });
-        for (const item of items) {
-          await tx.product.update({
-            where: { id: item.productId },
-            data: { stock: { decrement: item.quantity } },
-          });
-        }
-      }
-    });
-
     res.sendStatus(200);
   } catch (err) {
-    console.error('[webhook] Erro:', err.message);
-    res.sendStatus(200);
+    console.error(`[webhook] Erro ao processar o pagamento ${dataId}:`, err.message);
+    res.sendStatus(500);
   }
 }
 
