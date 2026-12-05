@@ -593,11 +593,12 @@ tudo -> F16 varredura -> F17 delecoes -> [Estagio G]
 | G2 | `problem+json` + validação em products/cart/orders + rota admin canônica | `GET /api/orders/:id` declarada antes de `/admin/all` sombreia a rota; só os aliases do `app.js:46-48` funcionam |
 | G3 | Enums de status no Prisma + `Idempotency-Key` em `POST /api/orders` | Status é `String` livre; dinheiro exige idempotência |
 | G4 | Webhook MP: tolerância de timestamp + log estruturado | Valida HMAC mas aceita payload de ontem |
-| G5 | ~~ESLint + Prettier + Vitest~~ ✅ no `client/` (T1) · falta **CI** e o `server/` | O repo não tinha nenhum dos três |
+| G5 | ~~ESLint + Prettier + Vitest~~ ✅ no `client/` (T1) · falta **CI** e o `server/`. CI em **GitHub Actions** (decisão do usuário, 2026-12-05): build, release e tags | O repo não tinha nenhum dos três |
 | G6 | `sdk/` em TS strict + `openapi.yaml` + docs | Capstone do roadmap |
 | G7 | Multi-tenant: theming via `storeConfig` + seed por cliente | Tese do template revendável |
 | G9 | **Favoritos salvos na conta** (decisão do usuário): tabela de favoritos por usuário, API (listar/marcar/desmarcar), coração do card e da PDP ligado a ela, página "Meus favoritos". Sem login: o coração leva ao login, como o carrinho | Hoje o coração só vive no estado do card |
 | G8 | **Logo personalizado** (pedido do usuário): upload no painel de Configurações, convertido em alta qualidade, substituindo o logo de texto em Header, Footer, admin, Login/Cadastro | Hoje o logo é texto em duas partes (`brand.nameParts`) |
+| G12 | **Deploy e hospedagem** (decisão do usuário, 2026-12-05: revisar no brainstorm de arquitetura): uma instância por cliente ou multi-tenant; onde rodam front, API e Postgres; fotos de produto saem do disco local (`UPLOAD_DIR`) para S3/R2; deploy disparado pelo GitHub Actions do G5 | Nenhum plano cobre como a loja vai para a internet |
 
 ## Verificação
 
