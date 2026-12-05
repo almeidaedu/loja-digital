@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { ADMIN } from '../playwright.config.js';
 
 let seq = 0;
 
@@ -67,6 +68,41 @@ test('cliente logado adiciona ao carrinho pelo card', async ({ page, request }) 
   await expect(drawer).toBeVisible();
   await expect(drawer.locator('.cart-item')).toHaveCount(1);
   await expect(drawer.getByText(name)).toBeVisible();
+});
+
+test('produtos do seed usam as ilustrações de demonstração', async ({ page, request }) => {
+  await page.goto('/produtos');
+  const images = page.locator('img.produto-image');
+  await expect(images.first()).toBeVisible();
+
+  const srcs = await images.evaluateAll((imgs) => imgs.map((img) => img.getAttribute('src')));
+  expect(srcs.length).toBeGreaterThan(0);
+  for (const src of srcs) expect(src).toMatch(/^\/images\/demo\/camisa-[a-z-]+\.svg$/);
+
+  // As imagens são lazy: as de baixo só carregam com scroll. Cada arquivo
+  // distinto precisa existir e ser SVG; a primeira, visível, precisa pintar.
+  for (const src of new Set(srcs)) {
+    const res = await request.get(src);
+    expect(res.status(), src).toBe(200);
+    expect(res.headers()['content-type'], src).toContain('image/svg+xml');
+  }
+  await expect.poll(() => images.first().evaluate((img) => img.complete && img.naturalWidth)).toBeGreaterThan(0);
+});
+
+test('favicon é o monograma com as iniciais da marca', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.produto-name').first()).toBeVisible();
+  const href = await page.locator('link[rel="icon"]').getAttribute('href');
+  expect(href).toMatch(/^data:image\/svg\+xml,/);
+  const svg = decodeURIComponent(href.slice('data:image/svg+xml,'.length));
+  // Marca padrão do template: ['CAMPO', 'CHEIO'].
+  expect(svg).toContain('>CC</text>');
+});
+
+test('admin criado pelo seed entra no painel', async ({ page }) => {
+  await loginThroughUi(page, ADMIN);
+  await page.goto('/admin');
+  await expect(page.locator('.admin-logo-short')).toHaveText('CC');
 });
 
 // Fluxos quebrados conhecidos. Cada um vira teste de verdade na fase do plano de

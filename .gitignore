@@ -3,7 +3,8 @@ node_modules/
 dist/
 .DS_Store
 *.log
-public
+# Fotos do cliente atual: ficam só na máquina, o template usa client/public/images/demo
+client/public/images/products/
 *-lock.json
 e2e/results/
 e2e/playwright-report/

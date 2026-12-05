@@ -10,6 +10,7 @@ import Button from './components/ui/Button/Button';
 import CartDrawer from './components/cart/CartDrawer/CartDrawer';
 import ExitPopup from './components/home/ExitPopup/ExitPopup';
 import RouteTransition from './components/ui/RouteTransition/RouteTransition';
+import { brandInitials, monogramSvg, readBrandColors, applyFavicon } from './utils/brandMark';
 
 // A loja só monta com as configurações na mão: marca, frete, promo e popup vêm
 // delas. Renderizar com padrões e trocar depois piscaria o banner e o logo — e
@@ -33,6 +34,9 @@ export default function App() {
   const status = useSettingsStore((s) => s.status);
   const load = useSettingsStore((s) => s.load);
   const brandName = useSettingsStore((s) => s.settings?.brand.name);
+  // String, não o array: o seletor devolve um primitivo e o efeito só roda
+  // quando as iniciais mudam de fato.
+  const initials = useSettingsStore((s) => s.settings && brandInitials(s.settings.brand.nameParts));
   const leadCaptureEnabled = useSettingsStore((s) => s.settings?.leadCapture.enabled);
 
   // Configurações e sessão em paralelo. A sessão segue via `getState()`: assinar
@@ -56,6 +60,12 @@ export default function App() {
   useEffect(() => {
     if (brandName) document.title = brandName;
   }, [brandName]);
+
+  // Favicon: monograma da marca. O `/favicon.svg` do index.html é só o que
+  // aparece antes das configurações chegarem (e para buscadores).
+  useEffect(() => {
+    if (initials) applyFavicon(monogramSvg(initials, readBrandColors()));
+  }, [initials]);
 
   if (status !== 'ready') return <BootScreen failed={status === 'error'} onRetry={load} />;
 

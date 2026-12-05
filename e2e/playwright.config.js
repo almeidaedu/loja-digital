@@ -18,6 +18,8 @@ if (!testDb || testDb === serverEnv.DATABASE_URL) {
 const API_PORT = 3101;
 const WEB_PORT = 5174;
 export const WEBHOOK_SECRET = 'segredo-de-teste-e2e';
+// Criado pelo seed no banco de teste (server/src/db/seed.js).
+export const ADMIN = { email: 'admin@e2e.dev', password: 'admin-e2e-123' };
 
 export default defineConfig({
   testDir: './tests',
@@ -47,6 +49,8 @@ export default defineConfig({
         CLIENT_URL: `http://localhost:${WEB_PORT}`,
         API_URL: `http://localhost:${API_PORT}`,
         MP_WEBHOOK_SECRET: WEBHOOK_SECRET,
+        ADMIN_EMAIL: ADMIN.email,
+        ADMIN_PASSWORD: ADMIN.password,
         NODE_ENV: 'test',
       },
     },

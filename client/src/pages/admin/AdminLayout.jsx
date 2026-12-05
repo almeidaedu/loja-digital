@@ -1,6 +1,7 @@
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
 import { useSettingsStore } from '../../store/settingsStore';
+import { brandInitials } from '../../utils/brandMark';
 import {
   DashboardIcon,
   ShirtIcon,
@@ -21,11 +22,11 @@ const NAV_ITEMS = [
 export default function AdminLayout() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
-  const [brandPrefix, brandSuffix] = useSettingsStore((s) => s.settings.brand.nameParts);
+  const nameParts = useSettingsStore((s) => s.settings.brand.nameParts);
+  const [brandPrefix, brandSuffix] = nameParts;
 
-  // A sidebar colapsada mostra só as iniciais. Derivadas do nome da marca nas
-  // configurações da loja, não mais um `content: 'CC'` cravado no CSS.
-  const brandInitials = `${brandPrefix[0]}${brandSuffix[0]}`;
+  // A sidebar colapsada mostra só as iniciais, as mesmas do favicon.
+  const initials = brandInitials(nameParts);
 
   return (
     <div className="admin-layout">
@@ -34,7 +35,7 @@ export default function AdminLayout() {
           <span className="admin-logo-full">
             {brandPrefix}<span className="admin-logo-accent">{brandSuffix}</span>
           </span>
-          <span className="admin-logo-short">{brandInitials}</span>
+          <span className="admin-logo-short">{initials}</span>
         </div>
 
         <nav className="admin-nav">

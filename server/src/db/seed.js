@@ -1,5 +1,33 @@
 require('dotenv').config();
 const prisma = require('../config/database');
+const { hashPassword } = require('../utils/hash');
+
+// Ilustrações do template (client/public/images/demo, geradas por
+// client/scripts/generate-demo-images.mjs). Distribuídas em ordem: o lojista
+// troca pelas fotos dele no painel.
+const DEMO_IMAGES = [
+  'lisa-verde', 'listras-azul', 'aros-vermelho', 'listras-preto', 'faixa-laranja',
+  'lisa-branca', 'bicolor-amarelo', 'diagonal-vermelho', 'retro-marinho',
+].map((name) => `/images/demo/camisa-${name}.svg`);
+
+const withDemoImage = (product, i) => ({ ...product, imageUrl: DEMO_IMAGES[i % DEMO_IMAGES.length] });
+
+// Admin opcional: sem ele, o único jeito de entrar no painel de um clone novo
+// era SQL na mão.
+async function seedAdmin() {
+  const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
+  if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
+    console.log('[seed] ADMIN_EMAIL/ADMIN_PASSWORD não definidos: nenhum admin criado.');
+    return;
+  }
+  const email = ADMIN_EMAIL.toLowerCase().trim();
+  await prisma.user.upsert({
+    where: { email },
+    update: { role: 'admin' },
+    create: { name: 'Administrador', email, password: await hashPassword(ADMIN_PASSWORD), role: 'admin' },
+  });
+  console.log(`[seed] Admin ${email} pronto.`);
+}
 
 async function seed() {
   console.log('[seed] Inserindo dados iniciais...');
@@ -85,77 +113,70 @@ async function seed() {
         name: 'Camisa Newcastle Home 24/25',
         slug: 'camisa-newcastle-home-2425',
         description: 'Camisa oficial do Newcastle United temporada 24/25. Castore. Listras preto e branco clássicas.',
-        price: 179.00, originalPrice: 279.00, stock: 30, badge: 'new', rating: 4.8, reviewCount: 54,
-        imageUrl: '/images/products/newcastle/newcastle-home-2425-480.webp', featured: true,
+        price: 179.00, originalPrice: 279.00, stock: 30, badge: 'new', rating: 4.8, reviewCount: 54, featured: true,
       },
       {
         categoryId: catMap['lancamentos'],
         name: 'Camisa Newcastle Third 24/25',
         slug: 'camisa-newcastle-third-2425',
         description: 'Camisa third do Newcastle United temporada 24/25. Castore.',
-        price: 169.00, originalPrice: 259.00, stock: 25, badge: 'new', rating: 4.7, reviewCount: 31,
-        imageUrl: '/images/products/newcastle/newcastle-third-2425-480.webp', featured: false,
+        price: 169.00, originalPrice: 259.00, stock: 25, badge: 'new', rating: 4.7, reviewCount: 31, featured: false,
       },
       {
         categoryId: catMap['premier-league'],
         name: 'Camisa Newcastle Away 23/24',
         slug: 'camisa-newcastle-away-2324',
         description: 'Camisa away do Newcastle United temporada 23/24. Castore.',
-        price: 159.00, originalPrice: 249.00, stock: 18, badge: null, rating: 4.7, reviewCount: 42,
-        imageUrl: '/images/products/newcastle/newcastle-away-2324-480.webp', featured: false,
+        price: 159.00, originalPrice: 249.00, stock: 18, badge: null, rating: 4.7, reviewCount: 42, featured: false,
       },
       {
         categoryId: catMap['premier-league'],
         name: 'Camisa Newcastle Away 23/24 — Versão Jogador',
         slug: 'camisa-newcastle-away-2324-player',
         description: 'Versão jogador da camisa away do Newcastle United 23/24. Tecido premium e corte slim.',
-        price: 219.00, originalPrice: 319.00, stock: 10, badge: 'urgency', rating: 4.9, reviewCount: 19,
-        imageUrl: '/images/products/newcastle/newcastle-away-2324-player-480.webp', featured: true,
+        price: 219.00, originalPrice: 319.00, stock: 10, badge: 'urgency', rating: 4.9, reviewCount: 19, featured: true,
       },
       {
         categoryId: catMap['retro'],
         name: 'Camisa Newcastle Retrô Home 97/98',
         slug: 'camisa-newcastle-retro-home-9798',
         description: 'Camisa retrô do Newcastle United temporada 97/98. Época de Alan Shearer.',
-        price: 149.00, originalPrice: 219.00, stock: 15, badge: 'best_seller', rating: 5.0, reviewCount: 87,
-        imageUrl: '/images/products/newcastle/newcastle-home-retro-9798-480.webp', featured: true,
+        price: 149.00, originalPrice: 219.00, stock: 15, badge: 'best_seller', rating: 5.0, reviewCount: 87, featured: true,
       },
       {
         categoryId: catMap['retro'],
         name: 'Camisa Newcastle Retrô 01/02',
         slug: 'camisa-newcastle-retro-0102',
         description: 'Camisa retrô do Newcastle United temporada 01/02.',
-        price: 139.00, originalPrice: 209.00, stock: 12, badge: null, rating: 4.8, reviewCount: 34,
-        imageUrl: '/images/products/newcastle/newcastle-retro-0102-480.webp', featured: false,
+        price: 139.00, originalPrice: 209.00, stock: 12, badge: null, rating: 4.8, reviewCount: 34, featured: false,
       },
       {
         categoryId: catMap['retro'],
         name: 'Camisa Newcastle Retrô 99/00',
         slug: 'camisa-newcastle-retro-9900',
         description: 'Camisa retrô do Newcastle United temporada 99/00.',
-        price: 139.00, originalPrice: 209.00, stock: 14, badge: null, rating: 4.8, reviewCount: 28,
-        imageUrl: '/images/products/newcastle/newcastle-retro-9900-480.webp', featured: false,
+        price: 139.00, originalPrice: 209.00, stock: 14, badge: null, rating: 4.8, reviewCount: 28, featured: false,
       },
       {
         categoryId: catMap['premier-league'],
         name: 'Camisa Newcastle Home 23/24 Infantil',
         slug: 'camisa-newcastle-home-2324-kids',
         description: 'Camisa infantil do Newcastle United temporada 23/24. Castore. Tamanhos 4 a 14 anos.',
-        price: 129.00, originalPrice: 199.00, stock: 22, badge: 'new', rating: 4.9, reviewCount: 61,
-        imageUrl: '/images/products/newcastle/newcastle-home-2324-kids-480.webp', featured: false,
+        price: 129.00, originalPrice: 199.00, stock: 22, badge: 'new', rating: 4.9, reviewCount: 61, featured: false,
       },
       {
         categoryId: catMap['retro'],
         name: 'Camisa Newcastle Away 1995',
         slug: 'camisa-newcastle-away-1995',
         description: 'Camisa retrô away do Newcastle United de 1995. Ícone do futebol inglês dos anos 90.',
-        price: 149.00, originalPrice: 219.00, stock: 8, badge: 'urgency', rating: 5.0, reviewCount: 73,
-        imageUrl: '/images/products/newcastle/newcastle-away-1995-480.webp', featured: true,
+        price: 149.00, originalPrice: 219.00, stock: 8, badge: 'urgency', rating: 5.0, reviewCount: 73, featured: true,
       },
-    ],
+    ].map(withDemoImage),
     skipDuplicates: true,
   });
   console.log(`[seed] ${products.count} produtos inseridos.`);
+
+  await seedAdmin();
 
   console.log('[seed] Concluído.');
   await prisma.$disconnect();

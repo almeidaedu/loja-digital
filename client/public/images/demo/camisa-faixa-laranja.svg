@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Ilustração de camisa">
+<rect width="120" height="120" fill="#2A1A12"/>
+<g transform="translate(18 24) scale(0.7)">
+<defs><clipPath id="c-faixa-laranja"><path d="M40 8 L24 14 L6 30 L18 46 L28 39 L28 94 L92 94 L92 39 L102 46 L114 30 L96 14 L80 8 Q60 22 40 8 Z"/></clipPath></defs>
+<path d="M40 8 L24 14 L6 30 L18 46 L28 39 L28 94 L92 94 L92 39 L102 46 L114 30 L96 14 L80 8 Q60 22 40 8 Z" fill="#FF8A3D"/>
+<g clip-path="url(#c-faixa-laranja)" fill="#1A1A1A"><rect x="0" y="48" width="120" height="12"/></g><path d="M40 8 Q60 22 80 8" fill="none" stroke="#1A1A1A" stroke-width="3" stroke-linecap="round"/>
+</g>
+</svg>

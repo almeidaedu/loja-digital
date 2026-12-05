@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Ilustração de camisa">
+<rect width="120" height="120" fill="#15202B"/>
+<g transform="translate(18 24) scale(0.7)">
+<defs><clipPath id="c-listras-azul"><path d="M40 8 L24 14 L6 30 L18 46 L28 39 L28 94 L92 94 L92 39 L102 46 L114 30 L96 14 L80 8 Q60 22 40 8 Z"/></clipPath></defs>
+<path d="M40 8 L24 14 L6 30 L18 46 L28 39 L28 94 L92 94 L92 39 L102 46 L114 30 L96 14 L80 8 Q60 22 40 8 Z" fill="#3D8BFF"/>
+<g clip-path="url(#c-listras-azul)" fill="#E8F1FF"><rect x="38" y="0" width="8" height="100"/><rect x="56" y="0" width="8" height="100"/><rect x="74" y="0" width="8" height="100"/></g><path d="M40 8 Q60 22 80 8" fill="none" stroke="#0A0A0A" stroke-width="3" stroke-linecap="round"/>
+</g>
+</svg>
