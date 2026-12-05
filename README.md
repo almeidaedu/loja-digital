@@ -80,16 +80,22 @@ cp server/.env.example server/.env
 # edite o arquivo com suas credenciais
 ```
 
+O servidor não sobe se faltar uma variável obrigatória (*): ele lista o que falta e
+encerra.
+
 | Variável | Descrição |
 |---|---|
-| `DATABASE_URL` | URL do PostgreSQL (`postgresql://user:pass@host:5432/dbname`) |
-| `JWT_SECRET` | String aleatória longa (mín. 64 chars) |
-| `JWT_EXPIRES_IN` | Expiração do token (ex: `7d`) |
-| `MP_ACCESS_TOKEN` | Token do Mercado Pago (use `TEST-...` para sandbox) |
-| `MP_PUBLIC_KEY` | Chave pública do MP |
-| `MP_WEBHOOK_SECRET` | Chave de assinatura do webhook (dashboard MP > Webhooks) |
-| `CLIENT_URL` | URL do frontend (ex: `http://localhost:5173`) |
-| `PORT` | Porta do servidor (default: `3001`) |
+| `DATABASE_URL` * | URL do PostgreSQL (`postgresql://user:pass@host:5432/dbname`) |
+| `JWT_SECRET` * | String aleatória longa (mín. 64 chars) |
+| `JWT_EXPIRES_IN` | Expiração do token (padrão `7d`) |
+| `MP_ACCESS_TOKEN` * | Token do Mercado Pago (use `TEST-...` para sandbox) |
+| `MP_WEBHOOK_SECRET` * | Chave de assinatura do webhook (dashboard MP > Webhooks) |
+| `CLIENT_URL` * | URL do frontend (ex: `http://localhost:5173`) |
+| `API_URL` * | URL pública desta API. O MP manda os webhooks para `API_URL/api/payments/webhook`: em produção, https alcançável da internet |
+| `PORT` | Porta do servidor (padrão `3001`) |
+| `TRUST_PROXY` | Atrás de proxy reverso: número de proxies na frente (geralmente `1`). Sem isso, o limite de login vale para todos os clientes juntos |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Admin criado pelo seed (opcional) |
+| `UPLOAD_DIR` | Pasta das fotos de produto (padrão `server/uploads`) |
 
 ### 3. Criar banco e rodar migrations
 
@@ -222,7 +228,7 @@ Referencie no seed com `imageUrl: '/images/products/nome-do-cliente/produto-a-48
 
 ### 4. Credenciais do Mercado Pago
 
-Cada cliente tem sua própria conta MP. Basta trocar as variáveis `MP_ACCESS_TOKEN`, `MP_PUBLIC_KEY` e `MP_WEBHOOK_SECRET` no `.env` do servidor.
+Cada cliente tem sua própria conta MP. Basta trocar as variáveis `MP_ACCESS_TOKEN` e `MP_WEBHOOK_SECRET` no `.env` do servidor.
 
 ---
 

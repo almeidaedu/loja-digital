@@ -3,6 +3,7 @@ const { body, param } = require('express-validator');
 const { createOrder, getMyOrders, getOneOrder } = require('../controllers/orderController');
 const authMiddleware = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
+const { orderLimiter } = require('../middleware/rateLimits');
 
 const router = express.Router();
 
@@ -32,7 +33,7 @@ const addressRules = [
 
 router.use(authMiddleware);
 
-router.post('/', addressRules, validate, createOrder);
+router.post('/', orderLimiter, addressRules, validate, createOrder);
 router.get('/', getMyOrders);
 router.get('/:id', param('id').isUUID().withMessage('Pedido inválido.'), validate, getOneOrder);
 

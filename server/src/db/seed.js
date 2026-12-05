@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('../config/env');
 const prisma = require('../config/database');
 const { hashPassword } = require('../utils/hash');
 

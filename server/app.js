@@ -1,4 +1,5 @@
-require('dotenv').config();
+// Primeiro de tudo: carrega o .env e recusa subir mal configurado.
+const env = require('./src/config/env');
 
 const express = require('express');
 const helmet = require('helmet');
@@ -19,6 +20,9 @@ const errorHandler = require('./src/middleware/errorHandler');
 
 const app = express();
 
+// Atrás de proxy reverso, `req.ip` só é o IP do cliente com isto (TRUST_PROXY).
+app.set('trust proxy', env.TRUST_PROXY);
+
 // Segurança
 app.use(helmet());
 app.use(cors({
@@ -30,9 +34,9 @@ app.use(cors({
 // Por isso, a rota de webhook é montada ANTES do express.json() global.
 app.use('/api/payments/webhook', express.raw({ type: '*/*' }));
 
-// Middlewares globais
+// Middlewares globais. Só JSON: sem `urlencoded`, um formulário HTML de outro site
+// não consegue postar na API com o cookie do cliente (S-M8).
 app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
 // Fotos enviadas pelo painel. O nome é um UUID novo a cada envio, então o

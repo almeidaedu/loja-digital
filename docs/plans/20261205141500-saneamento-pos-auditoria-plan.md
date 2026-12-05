@@ -555,33 +555,69 @@ O `signWebhook` do `test/helpers.mjs` já gera o formato real.
 
 ### Fase 6: Configuração, erros e limites
 
-**Status**: ⬜ Pendente
+**Status**: ✅ Concluída (2026-12-05)
 **Objetivo**: o servidor recusa subir mal configurado e responde cada erro com o
 status certo. (S-I13, S-I16, S-I17, S-M8, S-M15, S-M16, S-M17, S-D7)
 **Dependências**: Fase 5.
 
 **Tarefas**:
-- [ ] T601 `server/src/config/env.js` *(novo)*: carrega o `dotenv` uma vez, exige
+- [x] T601 `server/src/config/env.js` *(novo)*: carrega o `dotenv` uma vez, exige
   `DATABASE_URL`, `JWT_SECRET`, `CLIENT_URL`, `API_URL`, `MP_ACCESS_TOKEN`,
   `MP_WEBHOOK_SECRET` (fora de `NODE_ENV=test`) e encerra com a lista do que falta.
   Exporta `TRUST_PROXY`. Os outros `dotenv.config()` (`server.js`,
   `config/mercadopago.js`, `db/seed.js`) saem.
-- [ ] T602 `server/app.js`: `require('./src/config/env')` no topo;
+- [x] T602 `server/app.js`: `require('./src/config/env')` no topo;
   `app.set('trust proxy', env.TRUST_PROXY)`; remove `express.urlencoded`; rate-limit
   em `/api/payments` (exceto webhook) e em `POST /api/orders`.
-- [ ] T603 `server/src/middleware/errorHandler.js`: `P2002` → 409, `P2025` → 404,
+- [x] T603 `server/src/middleware/errorHandler.js`: `P2002` → 409, `P2025` → 404,
   `P2003` → 422, erro do SDK do MP → 502 com mensagem genérica. Log com `err.code` e
   `err.message`, sem os argumentos da query.
-- [ ] T604 `server/server.js`: graceful shutdown (`SIGTERM`/`SIGINT` → `server.close`
+- [x] T604 `server/server.js`: graceful shutdown (`SIGTERM`/`SIGINT` → `server.close`
   + `prisma.$disconnect`) e log sem a marca cravada.
-- [ ] T605 `.env.example`: `NODE_ENV=`, `PORT=`, `API_URL=` (`DATABASE_URL_TEST` já entrou na Fase 0),
+- [x] T605 `.env.example`: `NODE_ENV=`, `PORT=`, `API_URL=` (`DATABASE_URL_TEST` já entrou na Fase 0),
   `TRUST_PROXY=`, `ADMIN_EMAIL=`, `ADMIN_PASSWORD=`; `MP_PUBLIC_KEY` sai.
-- [ ] T606 Testes: `server/test/errors.test.js` (slug duplicado → 409; id inexistente
-  → 404) e `env.test.js` (variável faltando lista o nome).
+- [x] T606 Testes: `server/test/errors.test.mjs` (slug duplicado → 409; id inexistente
+  → 404) e `env.test.mjs` (variável faltando lista o nome).
 
 **Fim da trilha D**: suíte inteira + smoke e2e + um ciclo real em sandbox do MP
 (pedido → Pix → aprovação no painel do MP → webhook → estoque), se houver credencial
 de teste no `.env`. Senão, o ciclo roda com o webhook simulado, e isso fica dito.
+
+**Execução (2026-12-05)**
+
+- `config/env.js` carrega `server/.env` pelo caminho do arquivo (não depende da
+  pasta de onde se roda) e também confere que `CLIENT_URL` e `API_URL` são URLs
+  http(s). Lista todos os problemas de uma vez e encerra com código 1.
+- Erros do MP: o SDK rejeita com o JSON da resposta (nem é `Error`), e o tratador
+  antigo repassava status e mensagem (`401 "invalid access token"`).
+  `utils/mpError.js` (`viaMp`) embrulha `Payment.create` e `Preference.create` →
+  `MercadoPagoError` → 502 genérico; o log guarda o status do MP. Objeto qualquer
+  lançado por biblioteca nunca tem a mensagem repassada.
+- Log de erro: uma linha com nome, código, campo (`meta.target`) e mensagem; pilha só
+  no 500 que não é do Prisma; erro 4xx vai para `console.warn`.
+- Limites contados **por usuário logado**, não por IP (rede compartilhada):
+  cobrança (Pix e cartão) 10/min, consulta de status 30/min (a tela pergunta 12/min),
+  `POST /api/orders` 10/min. O webhook não tem limite: a assinatura já barra.
+- `server.js`: `SIGTERM`/`SIGINT` → `server.close` → `prisma.$disconnect`, saída
+  forçada depois de 10 s; `unhandledRejection` vai para o log.
+- Desvios do plano:
+  - `.env.example` estava na raiz, mas o README manda copiar `server/.env.example`:
+    mudou para `server/` e o da raiz saiu. README com a tabela de variáveis completa
+    e as obrigatórias marcadas.
+  - `Checkout.jsx` também mostra a mensagem do 429 ("aguarde 1 minuto").
+  - `API_URL=http://localhost:3001` acrescentada ao `server/.env` de desenvolvimento,
+    que não tinha e passou a ser obrigatória.
+- Verificação:
+  - Servidor: 180 testes (`errors` 10, `env` 19). Cliente: 121 testes, lint sem
+    erro, build ok. e2e 9 passando + 3 `fixme`.
+  - Encerramento: processo real recebendo `SIGINT` fecha e sai com código 0 (no
+    Windows não dá para mandar `SIGTERM` de verdade; a mesma função trata os dois).
+  - No navegador de desenvolvimento, cliente de teste (apagado depois): Pix → API
+    502 com a mensagem genérica, tela com a mensagem de falha; cobranças seguidas →
+    10 passam, a 11ª dá 429. Login por formulário urlencoded → 422 (corpo ignorado).
+- **Fim da trilha D:** sem credencial de teste do MP, o ciclo real em sandbox não
+  rodou. Ficou coberto com o MP simulado (`webhook.test.mjs`, `payments.test.mjs`) e
+  segue na seção "Validação com o Mercado Pago real (pendente)".
 
 ### Fase 7: Conta e sessão
 

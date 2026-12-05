@@ -6,6 +6,7 @@ const { verifyMpSignature } = require('../utils/mpSignatureVerify');
 const { applyPayment } = require('../services/paymentNotification');
 const { loadPayableOrder, PaymentRefused } = require('../services/payableOrder');
 const { transition } = require('../services/orderStatus');
+const { viaMp } = require('../utils/mpError');
 
 // Nome que aparece na fatura do cartão: a marca configurada no painel. O MP
 // aceita até 22 caracteres ASCII; acento ou emoji na marca derrubava a cobrança.
@@ -22,9 +23,10 @@ async function statementDescriptor() {
 }
 
 // Endereço do webhook. `source_news=webhooks`: só notificações assinadas, sem o
-// IPN antigo (que não traz x-signature e seria recusado).
+// IPN antigo (que não traz x-signature e seria recusado). `API_URL` é
+// obrigatória (config/env.js); o padrão local só vale nos testes.
 const notificationUrl = () =>
-  `${process.env.API_URL || `http://localhost:${process.env.PORT || 3001}`}/api/payments/webhook?source_news=webhooks`;
+  `${process.env.API_URL || 'http://localhost:3001'}/api/payments/webhook?source_news=webhooks`;
 
 // Recusa de `loadPayableOrder` (404 / 409) no formato da API.
 function refuse(res, err) {
@@ -58,7 +60,7 @@ async function createPreference(req, res, next) {
       });
     }
 
-    const response = await new Preference(mpClient).create({
+    const response = await viaMp(new Preference(mpClient).create({
       body: {
         items: order.items.map((i) => ({
           title: i.productName,
@@ -84,7 +86,7 @@ async function createPreference(req, res, next) {
         statement_descriptor: await statementDescriptor(),
         notification_url: notificationUrl(),
       },
-    });
+    }));
 
     // `paymentId` zerado: o Pix antigo deixa de ser "o pagamento do pedido", e a
     // notificação de cancelamento dele não cancela o pedido.
@@ -129,7 +131,7 @@ async function createPix(req, res, next) {
     // outra chave, porque o `paymentId` anterior entra nela.
     const idempotencyKey = `pix-${order.id}-${order.paymentId ?? 'primeiro'}`;
 
-    const response = await new Payment(mpClient).create({
+    const response = await viaMp(new Payment(mpClient).create({
       body: {
         transaction_amount: parseFloat(order.totalAmount),
         payment_method_id: 'pix',
@@ -141,7 +143,7 @@ async function createPix(req, res, next) {
         notification_url: notificationUrl(),
       },
       requestOptions: { idempotencyKey },
-    });
+    }));
 
     const txData = response.point_of_interaction?.transaction_data;
     const data = {
