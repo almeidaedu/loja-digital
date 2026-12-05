@@ -23,8 +23,9 @@ bloqueador global de clique (RouteTransition, ExitPopup, nav-pill, z-index) sem
 achar nada.
 
 **Regra:** duas passadas estáticas sem resultado = parar e pedir console +
-aba Network. Neste projeto não posso rodar `npm` (regra do usuário), então o
-navegador é dele — o dado bruto tem que ser pedido, não deduzido.
+aba Network. Desde 2026-12-05 o agente roda node/npm e o e2e headless
+(Playwright), então primeiro reproduzir lá. O que o headless não reproduz
+(extensão, cache, estado da conta do usuário) continua sendo pedido, não deduzido.
 
 ## G-03 — `catch` que engole erro produz sucesso falso
 
@@ -239,3 +240,14 @@ os services reais (404 de rede no jsdom), sem nenhum aviso de mock ignorado.
 O que precisa deles vai em `import()` dinâmico dentro do hook (`beforeEach`), que
 roda depois de o arquivo de teste registrar os mocks. Teste que de repente faz
 request de verdade é o sintoma.
+
+## G-15 — `>>` num arquivo sem quebra de linha final gruda na última linha
+
+**O que aconteceu:** acrescentei `e2e/results/` ao `.gitignore` com `cat >> .gitignore`.
+O arquivo terminava em `*-lock.json` sem `\n`, e a linha virou
+`*-lock.jsone2e/results/`. Os dois `package-lock.json` deixaram de ser ignorados.
+Só apareceu porque o `git status` listou arquivos que não deviam estar lá.
+
+**Regra:** antes de acrescentar a um arquivo pelo shell, conferir o último byte
+(`tail -c 1 arquivo | od -c`) ou começar o texto acrescentado com `\n`. Depois de
+mexer em `.gitignore`, rodar `git status` e conferir que nada novo apareceu.

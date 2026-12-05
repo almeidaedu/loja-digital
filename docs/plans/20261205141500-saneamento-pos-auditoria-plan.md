@@ -1,0 +1,619 @@
+---
+title: "Saneamento pós-auditoria"
+type: bug
+status: active
+date: 2026-12-05
+revised: 2026-12-05
+phased: true
+brainstorm: docs/brainstorms/20261205140635-saneamento-pos-auditoria-brainstorm.md
+---
+
+# Saneamento pós-auditoria
+
+## Visão geral
+
+A auditoria de 2026-12-05 (`docs/brainstorms/auditoria-2026-12-05/`) achou 14
+críticos. Os do servidor permitem cobrar menos do que o preço, baixar estoque várias
+vezes por venda e reverter pedido pago. Os do cliente quebram fluxos de venda e de
+admin. Este plano corrige isso **antes** de retomar as fases 11 a 17 do
+[plano de refactor](20260928163604-refactor-frontend-plan.md) e depois reconcilia
+aquele plano com a auditoria.
+
+Os códigos `S-`, `P-` e `K-` remetem aos relatórios: `server.md`,
+`client-pages.md` e `client-core.md`.
+
+Regras de execução: [operational-overrides.md](../workflow/operational-overrides.md).
+Fase cortada por objetivo (sem limite de arquivos), testes na mesma fase, aprovação
+do usuário entre fases. O agente roda node/npm (via fnm), sobe servidor e cliente e
+verifica de ponta a ponta.
+
+**Revisão de 2026-12-05:** a regra de 5 arquivos por fase foi revogada e o agente
+passou a rodar node/npm. As fases que só existiam por causa da contagem foram
+juntadas (15 → 12), e as tarefas que dependiam do usuário rodar comandos passaram
+para o agente.
+
+## Divisão do trabalho
+
+| Trilha | Fases | Conteúdo |
+|---|---|---|
+| T Base | 0, 1 | Ferramentas de teste (servidor + navegador headless), repositório honesto |
+| D Dinheiro | 2 a 6 | Borda da API, enum + máquina de estados, webhook, criação de pagamento, config e erros |
+| F Fluxos | 7, 8 | Conta e sessão, pedido retomável |
+| P Promessas | 9, 10 | Pagamento configurável no servidor; painel e vitrine honesta |
+| R Reconciliação | 11 | Plano de refactor atualizado com a auditoria |
+
+## Solução proposta
+
+**Máquina de estados** em `server/src/services/orderStatus.js`, única para o webhook
+e o admin:
+
+```
+pending ─┬─> waiting_payment ─┬─> approved ──> shipped ──> delivered
+         │                    ├─> in_process ─> approved | rejected
+         │                    └─> rejected ───> waiting_payment (nova tentativa)
+         └─> cancelled
+approved ──> refunded | charged_back
+qualquer aprovação com problema ──> stock_review ──> approved | refunded
+```
+
+- `pending`, `waiting_payment` e `rejected` são **pagáveis**. Pedido pagável com mais
+  de 72h vira `cancelled` quando alguém tenta pagar. A expiração é preguiçosa, sem job.
+- O webhook nunca tira um pedido de `approved`/`shipped`/`delivered`, exceto para
+  `refunded`/`charged_back`.
+- `stock_review`: pagamento aprovado com estoque insuficiente ou valor divergente.
+  Vai para o admin resolver. Sem estorno automático (decisão 8 do brainstorm).
+
+**Preço por meio de pagamento** em `server/src/services/pricing.js`:
+`priceForMethod(order, method, payment) -> { discount, totalAmount }`. É chamado
+pelo `createPix` e pelo `createPreference` antes de cobrar, e grava `discount` e
+`totalAmount` no pedido. Trocar de Pix para cartão num pedido retomado recalcula
+sem desconto. Decide a aberta 1 do brainstorm pela variante (b).
+
+**Testes**
+- Servidor: Vitest + supertest contra um Postgres de teste (`DATABASE_URL_TEST`,
+  banco `loja_test`, criado pelo próprio `prisma migrate reset`). O Mercado Pago é
+  mockado em `config/mercadopago.js` com `vi.mock`. As transações precisam de banco
+  de verdade (aberta 2). A "suíte sem Postgres" do roadmap é requisito do SDK, não
+  do servidor.
+- Ponta a ponta: Playwright (Chromium headless) em `e2e/` na raiz, contra servidor
+  e cliente no ar. Smoke dos fluxos de venda e de admin, com screenshot de cada passo
+  para conferência visual. O MP continua externo: o e2e para na criação do Pix
+  (QR na tela) e simula a aprovação chamando o webhook com assinatura de teste.
+
+## Considerações técnicas
+
+- Dinheiro sempre em centavos inteiros (`toCents` do `services/shipping.js`, a ser
+  exportado e reutilizado). O Prisma devolve `Decimal` como string.
+- Migrations: `prisma migrate dev --create-only`, ler o SQL. No `loja_test` o agente
+  aplica à vontade. No banco de desenvolvimento, mostra o SQL e aplica depois do ok
+  do usuário. O enum exige converter valores existentes: o agente consulta
+  `SELECT status, count(*) FROM orders GROUP BY status` antes de escrever a migration
+  (aberta 3).
+- `updateMany` com condição de status é o lock otimista do webhook. Sem
+  `SELECT ... FOR UPDATE`.
+- Quebra de contrato: `/api/orders/admin/*` some; o cliente migra na mesma fase (2).
+- Segurança: webhook fail-closed, `getStatus` sem IDOR, `trust proxy`, rate-limit em
+  pagamentos.
+- Node 22.15.0 via fnm. Prefixo de PATH no override; `.node-version` na raiz (Fase 0)
+  para o fnm escolher sozinho.
+
+## Critérios de aceite
+
+**Dinheiro**
+- Dado um item com `quantity: -1` ou `0` ou `"abc"`, quando `POST /api/cart/items`,
+  então 422 e nada é gravado. (S-C1)
+- Dado um `POST /api/payments/pix` sem `orderId`, então 422 e nenhuma cobrança é
+  criada no MP. (S-C7)
+- Dado um pagamento aprovado, quando o webhook chega 3 vezes (inclusive em
+  paralelo), então o estoque baixa uma vez só. (S-C2)
+- Dado um pedido `approved`, quando chega `cancelled` de um Pix antigo, então o
+  pedido continua `approved`. (S-C3)
+- Dado um pedido `approved`, quando o dono chama `POST /payments/pix`, então 409 e
+  nenhuma cobrança nova. (S-C4)
+- Dado um erro de banco no webhook, então a resposta é 5xx (o MP reenvia). Dado um
+  pedido inexistente, então 200. (S-C5)
+- Dada uma requisição ao webhook sem `x-signature`, com assinatura errada ou com
+  `ts` de mais de 5 min, então 401. (S-I1, S-I2)
+- Dado um pagamento aprovado com valor diferente do `totalAmount`, então o pedido
+  não é aprovado: vai para `stock_review`, o status único de revisão do admin. (S-I3)
+- Dado um admin, quando abre Pedidos e Dashboard, então os dados carregam. (S-C6)
+- Dado o usuário B, quando consulta `GET /payments/status/:id` de um pagamento do
+  usuário A, então 404. (S-I10)
+
+**Fluxos**
+- Dado um admin, quando clica em "Novo produto" ou "Editar", então o modal abre com
+  as categorias. (P-C1)
+- Dado um usuário logado, quando troca a senha com a senha atual certa, então 204 e
+  o login novo funciona. Com a senha atual errada, então 422 no campo. (P-C2)
+- Dado um Pix recusado no checkout, quando o usuário tenta de novo, então paga o
+  **mesmo** pedido, sem "Carrinho vazio". (P-C3)
+- Dado um pedido `waiting_payment` com Pix válido, quando o usuário clica "Pagar"
+  em Meus pedidos, então vê o **mesmo** QR, sem cobrança nova. (Decisão 2)
+- Dado um retorno do MP em `/pagamento/pendente?external_reference=...` sem state,
+  então a página mostra o pedido e o status, com link para Meus pedidos. (P-C4)
+- Dado um JWT expirado, quando qualquer rota autenticada responde 401, então a
+  sessão local é encerrada e o usuário vai ao login com `redirect`. (K-I1)
+
+**Promessas**
+- Dado `payment.pixDiscountPercent = 0`, então nenhum texto da loja menciona
+  desconto no Pix. Dado `5`, então o Pix de um pedido de R$ 200 + R$ 15 de frete
+  cobra R$ 205. (K-C2)
+- Dado `payment.installments.max = 1`, então nenhum "12x" aparece. (K-C2)
+- Dado `leadCapture.enabled` padrão, então o popup não aparece. Ligado, então a
+  copy não promete envio de e-mail. (K-C1)
+
+## Plano de implementação
+
+Toda fase termina com: suíte do servidor (`server/`, a partir da Fase 0) + lint,
+testes e build do `client/` + o smoke e2e quando a fase toca fluxo visível. Depois,
+marcar a fase como ✅ e pedir aprovação.
+
+### Fase 0: Ferramentas de teste
+
+**Status**: ✅ Concluída (2026-12-05)
+**Objetivo**: o servidor tem suíte de testes com banco próprio, e os fluxos podem ser
+percorridos num navegador headless.
+**Dependências**: nenhuma.
+
+**Tarefas**:
+- [x] T001 `.node-version` *(novo, raiz)*: `22.15.0`.
+- [x] T002 `server/`: `npm install -D vitest supertest`. `package.json` com
+  `"test": "vitest run"` e `"test:watch": "vitest"`.
+- [x] T003 `server/vitest.config.js` *(novo)*: `environment: 'node'`, `globals: false`,
+  `globalSetup: './test/globalSetup.js'`, `fileParallelism: false` (um banco só).
+- [x] T004 `server/test/globalSetup.js` *(novo)*: exige `DATABASE_URL_TEST` (aborta se
+  faltar ou se for igual a `DATABASE_URL`), copia para `process.env.DATABASE_URL` e
+  roda `prisma migrate reset --force --skip-seed` com `execSync`. O Prisma cria o
+  banco `loja_test` se não existir. `server/.env` ganha `DATABASE_URL_TEST`
+  (mesmo host e usuário, banco `loja_test`).
+- [x] T005 `server/test/helpers.js` *(novo)*: `resetDb()` (truncate de `order_items`,
+  `orders`, `cart_items`, `products`, `categories`, `users` com `RESTART IDENTITY CASCADE`),
+  `createUser({ role })` → `{ user, cookie }` (assina o JWT com `utils/jwt`),
+  `createProduct({ price, stock })`, `signWebhook(payload, secret, ts)`.
+- [x] T006 `server/test/health.test.js` *(novo)*: `GET /api/health` → 200, prova a fiação.
+- [x] T007 `e2e/` *(novo, raiz)*: `package.json` próprio com `@playwright/test`,
+  `npx playwright install chromium`. `playwright.config.js` com `webServer` subindo
+  `server` (3001) e `client` (5173), `screenshot: 'on'`, saída em `e2e/results/`
+  (ignorada no git).
+- [x] T008 `e2e/smoke.spec.js` *(novo)*: Home carrega, catálogo pagina, PDP abre, login
+  de um usuário de teste, adicionar ao carrinho abre o drawer. É o estado de hoje:
+  os fluxos quebrados (admin, pagamento) entram como `test.fixme` com o código da
+  auditoria e viram testes de verdade nas fases que os consertam.
+- [x] T009 `.gitignore`: `e2e/results/`, `e2e/playwright-report/`.
+
+**Verificação**: `npm test` em `server/` verde; `npx playwright test` em `e2e/` verde
+com os `fixme` listados; screenshots conferidos.
+
+**Execução (2026-12-05)**
+- Arquivos de teste em `.mjs` (`vitest.config.mjs`, `test/*.mjs`): o servidor é CommonJS, e
+  o app é carregado por `createRequire` para dividir o cache de módulos com os testes.
+  Consequência para as fases seguintes: mock do MP por `vi.spyOn`, não `vi.mock`.
+- O env de teste vai pelo `test.env` do config, não pelo `globalSetup` (os workers
+  herdam o env do config). `DATABASE_URL_TEST` em `server/.env` e `.env.example`.
+- e2e em portas próprias (3101/5174). O proxy do Vite lê `API_PROXY_TARGET`
+  (`client/vite.config.js`), com o padrão de sempre.
+- O smoke esperava o drawer abrir ao adicionar pelo card. Não abre, por design: toast
+  + contador no header. O teste confere o contador e abre o carrinho pelo botão.
+- **Achado S-C8** (crítico, webhook recusa toda notificação real) registrado na
+  auditoria e na Fase 4 (T400).
+- Resultado: servidor 3 testes; e2e 4 passando + 5 `fixme`; cliente lint 0 erros / 24
+  warnings (ratchet), 104 testes, build ok; banco de desenvolvimento intocado.
+
+### Fase 1: Repositório honesto
+
+**Status**: ✅ Concluída (2026-12-05)
+**Objetivo**: um clone novo sobe com imagens, favicon e sem código morto do sistema de
+migration antigo.
+
+**Decisões do usuário (2026-12-05)**: imagens de demonstração = opção A (ilustração de
+camisa em SVG, "por enquanto, revisar depois"); favicon = monograma da marca. Opções
+revisadas na página de design
+[Loja Digital: opções de imagens e favicon](https://claude.ai/artifact/YHjn9GjHf6NjwyD4tJottX).
+O `.md` antigo da raiz pode ser apagado.
+
+**Tarefas**:
+- [x] T101 `.gitignore`: `public` → `client/public/images/products/` (só as fotos do
+  cliente atual ficam de fora).
+- [x] T102 `client/public/images/demo/camisa-*.svg`: 9 variações (lisa, listras, faixa,
+  aros, bicolor, diagonal, gola retrô), geradas por `client/scripts/generate-demo-images.mjs`.
+- [x] T103 Favicon: `client/src/utils/brandMark.js` (`brandInitials`, `monogramSvg`,
+  `readBrandColors`, `applyFavicon`), aplicado no `App.jsx` a partir das configurações;
+  `client/public/favicon.svg` estático é o quadrado sem letras (antes das configurações
+  carregarem e para buscadores). `AdminLayout` usa o mesmo `brandInitials`.
+- [x] T104 Apagados `server/src/db/migrate.js`, `migrations/`, `seeds/` (nada os referenciava).
+- [x] T105 `server/src/db/seed.js`: imagens de demonstração em ordem nos 17 produtos;
+  admin opcional por `ADMIN_EMAIL`/`ADMIN_PASSWORD` (também no `.env.example`).
+- [x] T106 Raiz: `.md` antigo e `node_modules/` órfão apagados.
+- [x] T107 Testes: `brandMark.test.js` (6); e2e: ilustrações carregam, favicon com as
+  iniciais, admin do seed entra no painel.
+
+**Execução (2026-12-05)**
+- Verificação: cliente lint 0 erros / 24 warnings, 110 testes, build ok; servidor 3
+  testes; e2e 7 passando + 5 `fixme`; screenshots do catálogo e do painel conferidos.
+- O ESLint do cliente passou a dar globais de Node a `scripts/**`.
+- O Postgres (container Docker no WSL) caiu no meio da fase e foi religado; recuperação
+  normal, banco de desenvolvimento íntegro.
+- Os nomes dos produtos do seed ainda citam clubes reais: dívida de copy de nicho (G7),
+  fora desta fase.
+- Visto no screenshot do painel: com a rota quebrada (S-C6), o Dashboard mostra zeros
+  como se fossem dados (P-I18). Os dois entram na Fase 2.
+
+### Fase 1b: Upload de fotos de produto
+
+**Status**: ✅ Concluída (2026-12-05)
+**Objetivo**: o lojista troca as ilustrações por fotos de verdade pelo painel, sem
+colar URL. Puxa junto o P-C1 (modal de produto quebrado), sem o qual não há onde
+enviar a foto.
+
+**Decisões do usuário (2026-12-05)**: fotos no disco do servidor, atrás de um módulo
+único (trocar por S3/R2/Cloudinary depois mexe em um arquivo); fase feita agora,
+antes da trilha de dinheiro.
+
+**Tarefas**:
+- [x] T1b01 `server/src/services/imageStorage.js` *(novo)*: `saveProductImage(buffer)`
+  decodifica com `sharp` (barra 40 MP), aceita só JPEG/PNG/WebP pelo formato real
+  (SVG fora), gira pelo EXIF, reduz a no máximo 1200px sem ampliar, grava webp sem
+  metadados em `UPLOAD_DIR/products/<uuid>.webp` e devolve `/uploads/products/<uuid>.webp`.
+  `removeProductImage(url)` só apaga arquivo com esse formato de nome.
+- [x] T1b02 `server/src/routes/uploadRoutes.js` *(novo)*: `POST /api/admin/uploads/products`
+  (auth + admin), `multer` em memória, campo `image`, 5 MB. Tipo fora da lista → 415,
+  maior que 5 MB → 413, sem arquivo ou não-imagem → 422, `{ message }` como o resto da API.
+- [x] T1b03 `server/app.js`: `/uploads` estático (cache imutável de 1 ano, CORP
+  `cross-origin`) e a rota montada. `UPLOAD_DIR` no `.env.example`; `server/uploads/`
+  e `e2e/.uploads/` no `.gitignore`.
+- [x] T1b04 `productRoutes.js`: `imageUrl` só `/uploads/products/`, `/images/` ou
+  `https://`, até 500 caracteres. `productController.update` apaga a foto antiga
+  quando o produto troca ou tira a imagem.
+- [x] T1b05 Cliente: `services/uploadService.js` (mesmas regras de tipo e tamanho) e
+  `AdminProducts/ProductImageField.jsx` (prévia local, Trocar/Remover). A foto sobe
+  só no "Salvar Produto", então cancelar o modal não deixa arquivo órfão.
+  `client/vite.config.js` encaminha `/uploads`.
+- [x] T1b06 P-C1 (era a T701): o modal usa `categoryService.getAll()` e guarda
+  `.categories`. Os labels do formulário ganharam `htmlFor` (lint de a11y: 24 → 16 warnings).
+- [x] T1b07 Testes: `server/test/upload.test.mjs` (15: redimensiona, não amplia, 401,
+  403, 415, 422 para não-imagem e SVG disfarçado, 413, troca apaga a antiga, URL
+  inválida → 422), `AdminProducts.test.jsx` (5), e2e "admin cadastra produto com foto
+  enviada e ela aparece na loja" no lugar do `fixme` do P-C1.
+
+**Execução (2026-12-05)**
+- Verificação: servidor 18 testes; cliente lint 0 erros / 16 warnings, 115 testes,
+  build ok; e2e 8 passando + 4 `fixme`; screenshot do modal com a prévia conferido.
+- Dependências novas no `server/`: `multer@2`, `sharp`.
+- Em produção a pasta precisa de disco persistente e o proxy reverso precisa
+  encaminhar `/uploads` ao Express, como já faz com `/api`
+  (`docs/runbooks/fotos-de-produto.md`).
+- Fica para depois: arquivo enviado e produto não salvo (falha no `PUT`/`POST` depois
+  do upload) vira órfão; produto só desativado mantém a foto. Limpeza de órfãos não
+  entrou: sem volume que justifique.
+
+### Fase 2: Borda da API
+
+**Status**: ⬜ Pendente
+**Objetivo**: nenhum dado mal formado chega ao Prisma, e as rotas do admin vivem num
+lugar só e funcionam. (S-C1, S-C6, S-C7, S-I7, S-I11, S-M2 a S-M4, S-M9, S-M18, S-D4)
+**Dependências**: Fase 0.
+
+**Tarefas**:
+- [ ] T201 `server/src/middleware/validate.js` *(novo)*: `validate(req, res, next)` →
+  422 `{ message, field }` com o primeiro erro (o formato do `settingsRoutes`, que o
+  painel já consome) e `isCpf(value)` com dígitos verificadores.
+  `productRoutes`, `authRoutes` e `settingsRoutes` trocam a cópia local por ele.
+- [ ] T202 `server/src/routes/cartRoutes.js`: `addItem` → `productId` int ≥1,
+  `quantity` int 1..20 (`toInt`), `size` opcional dentro da grade do `ProductDetail.jsx`.
+  `updateItem` → `param('id')` int, `quantity` int 1..20. `removeItem` → `param('id')` int.
+- [ ] T203 `server/src/routes/orderRoutes.js`: `POST /` → `shippingAddress` com `cep`
+  (8 dígitos), `street`, `number`, `city`, `state` (UF), `complement` opcional, todos
+  com teto de tamanho (nomes conferidos no `Checkout.jsx`). `GET /:id` →
+  `param('id').isUUID()`. Remove `/admin/all` e `/admin/:id/status`.
+- [ ] T204 `server/src/routes/paymentRoutes.js`: `orderId` `isUUID()` obrigatório;
+  Pix com `payerCPF` (`isCpf`) e `payerEmail` `isEmail()` opcional;
+  `status/:paymentId` só dígitos.
+- [ ] T205 `server/src/routes/adminRoutes.js` *(novo)*: `router.use(auth, adminOnly)`;
+  `GET /orders`, `PUT /orders/:id/status` (`isUUID` + status válido), `GET /stats`.
+- [ ] T206 `server/app.js`: monta `app.use('/api/admin', adminRoutes)` antes do
+  `settingsRoutes`, remove os três atalhos inline, acrescenta o 404 JSON para `/api/*`
+  antes do `errorHandler`.
+- [ ] T207 `client/src/pages/admin/AdminOrders/AdminOrders.jsx:45` e
+  `AdminDashboard/AdminDashboard.jsx:35`: `/orders/admin/all` → `/admin/orders`.
+- [ ] T208 `server/src/controllers/cartController.js`: `addItem` com `upsert` +
+  `increment` (S-M1); `updateItem` confere estoque e devolve o item; `removeItem`
+  404 quando não apagou nada.
+- [ ] T209 Testes: `server/test/validation.test.js` (critérios S-C1, S-C7, CPF
+  inválido, e o mock do MP **não** chamado), `server/test/admin.test.js` (admin 200,
+  cliente 403, rota antiga → 400, rota inexistente → 404 JSON), `server/test/cart.test.js`.
+  No e2e, o fluxo admin Pedidos e Dashboard deixa de ser `fixme`.
+
+### Fase 3: Enum de status e máquina de estados
+
+**Status**: ⬜ Pendente
+**Objetivo**: uma fonte única de status e de transições, garantida no banco.
+(S-I8, S-I9, S-I18, S-I19, S-C3, G3)
+**Dependências**: Fase 2.
+
+**Tarefas**:
+- [x] T301 Consultar `SELECT status, count(*) FROM orders GROUP BY status` no banco de
+  desenvolvimento. **Resultado (2026-12-05): só `delivered` × 1.** Nenhum valor fora do
+  enum; a migration não precisa de `UPDATE` de conversão, só do `USING status::"OrderStatus"`.
+  Reconsultar logo antes de gerar a migration, caso surjam pedidos novos.
+- [ ] T302 `server/prisma/schema.prisma`: `enum OrderStatus { pending waiting_payment in_process approved rejected cancelled shipped delivered refunded charged_back stock_review }`;
+  `Order.status OrderStatus @default(pending)`; `Order.discount Decimal @default(0) @db.Decimal(10,2)`;
+  `@@index([userId])`, `@@index([status, createdAt])`, `paymentId @unique`;
+  `OrderItem @@index([orderId])`; `Product @@index([categoryId])`.
+- [ ] T303 Migration `--create-only` editada à mão: `UPDATE` dos valores legados antes
+  do `ALTER TYPE`; `CHECK (quantity > 0)` em `cart_items` e `order_items`;
+  `CHECK (stock >= 0)` em `products`. Aplicar no `loja_test`; mostrar o SQL ao
+  usuário e aplicar no desenvolvimento depois do ok.
+- [ ] T304 `server/src/services/orderStatus.js` *(novo)*: `STATUSES`, `PAYABLE`, `PAID`
+  (`approved`, `shipped`, `delivered`), `canTransition(from, to, actor)` com `actor`
+  `'webhook' | 'admin'`, e `transition(tx, orderId, from, to)` →
+  `tx.order.updateMany({ where: { id, status: from }, data: { status: to } })`,
+  devolvendo `count === 1`.
+- [ ] T305 `server/src/controllers/orderController.js`: `updateStatus` usa
+  `canTransition(..., 'admin')` → 409 se inválida, 404 se não existir; `getStats`
+  soma `PAID`. Remove `VALID_STATUSES`. `adminRoutes` valida contra `STATUSES`.
+- [ ] T306 `client/src/constants/orderStatus.js`: os três status novos com rótulo e tom.
+- [ ] T307 Testes: `server/test/orderStatus.test.js` (tabela de transições e
+  `updateStatus` 409 para `delivered → pending`).
+
+### Fase 4: Webhook fail-closed e idempotente
+
+**Status**: ⬜ Pendente
+**Objetivo**: cada pagamento muda o pedido e o estoque no máximo uma vez, e nada se
+perde em silêncio. (S-C2, S-C3, S-C5, S-I1, S-I2, S-I3, S-I4, S-I5)
+**Dependências**: Fase 3.
+
+**Achado na Fase 0 (S-C8, crítico):** a documentação oficial do MP (consultada em
+2026-12-05) mostra `x-signature: ts=1704908010,v1=618c...`, com **vírgula**. O
+`mpSignatureVerify.js:17` separa por `;`, então `ts` vira `"1704908010,v1"`, `v1` fica
+`undefined` e a função devolve `false`. Com o secret configurado, **todo webhook real
+recebe 401** e nenhum pedido é aprovado. O que a documentação diz:
+- `ts` no exemplo tem 10 dígitos, ou seja, segundos. Tolerância comparada em segundos.
+- O `data.id` do manifesto vem da **query string** (`req.query['data.id']`), não do
+  corpo, e vai em minúsculas quando é alfanumérico.
+- O MP espera 200/201 em até 22 s; sem isso, reenvia a cada 15 min.
+O `signWebhook` do `test/helpers.mjs` já gera o formato real.
+
+**Tarefas**:
+- [ ] T400 `server/src/utils/mpSignatureVerify.js`: separar por `,`, aparar espaços,
+  `data.id` da query string em minúsculas. Teste com um par header/secret conhecido.
+- [ ] T401 `server/src/utils/mpSignatureVerify.js`:
+  `verifyMpSignature(xSignature, xRequestId, dataId, now = Date.now())` devolve `false`
+  se faltar algum argumento, se `|now - ts| > 5 min` ou se os tamanhos diferirem
+  (antes do `timingSafeEqual`).
+- [ ] T402 `server/src/controllers/paymentController.js` `webhook`: sem secret, header
+  ou assinatura válida → 401. `type !== 'payment'` → 200. Pedido inexistente → 200 com
+  log. Erro inesperado → 500, para o MP reenviar.
+- [ ] T403 Mesmo arquivo: mapa MP → status (`approved`/`authorized` → `approved`;
+  `refunded`; `charged_back`; `cancelled`; `rejected`; `in_process`; `pending` →
+  `waiting_payment`). Aplica só se `canTransition(atual, novo, 'webhook')`. Ignora
+  notificação cujo `payment.id` não é o `order.paymentId` atual, salvo se ela aprova
+  um pedido pagável.
+- [ ] T404 Mesmo arquivo: na transação, `transition()`; só se `count === 1` baixa o
+  estoque com `updateMany({ where: { id, stock: { gte: qty } } })` por item, pulando
+  `productId` nulo. Algum `count === 0` → o pedido vai para `stock_review`.
+- [ ] T405 Mesmo arquivo: `transaction_amount` em centavos ≠ `toCents(order.totalAmount)`
+  ou `currency_id !== 'BRL'` → não aprova; o pedido vai para `stock_review`, com log.
+- [ ] T406 Testes: `server/test/webhook.test.js` com payloads assinados pelo secret de
+  teste. 3 notificações (sequenciais e em `Promise.all`) → estoque baixa uma vez;
+  `cancelled` depois de `approved` → continua `approved`; sem header → 401; `ts` velho
+  → 401; erro do Prisma simulado → 500; valor divergente → `stock_review`.
+
+### Fase 5: Criação de pagamento segura
+
+**Status**: ⬜ Pendente
+**Objetivo**: só pedido pagável gera cobrança; o Pix válido é reaproveitado;
+`getStatus` sem IDOR. (S-C4, S-C7, S-I10, S-M10, S-M11)
+**Dependências**: Fase 4.
+
+**Tarefas**:
+- [ ] T501 `server/src/services/payableOrder.js` *(novo)*: `loadPayableOrder(orderId, userId)`
+  → 404 se não for do usuário; pagável com mais de 72h → `transition` para `cancelled`
+  e 409 "Pedido expirado"; não pagável → 409 com o status.
+- [ ] T502 `server/src/controllers/paymentController.js` `createPix`: usa T501. Se
+  `paymentMethod === 'pix'` e `pixExpiration > agora + 60s`, devolve o Pix salvo sem
+  chamar o MP. Senão cria com `requestOptions: { idempotencyKey }` determinística e
+  `external_reference: order.id` (do banco, nunca do corpo).
+- [ ] T503 Mesmo arquivo `createPreference`: usa T501 e `external_reference: order.id`.
+  `statementDescriptor()` só ASCII (`normalize('NFD')`, filtro `[\x20-\x7E]`).
+- [ ] T504 Mesmo arquivo `getStatus`: busca o pedido por `{ paymentId, userId }` → 404
+  se não achar; responde `{ status: order.status, orderId }` do banco, sem chamar o MP.
+  O `PaymentPending.jsx` passa a ler status de pedido na Fase 8. Até lá, o mapa
+  antigo (`approved`) continua compatível.
+- [ ] T505 Testes: `server/test/payments.test.js`. Pedido `approved` → 409 e MP não
+  chamado; Pix válido reaproveitado (MP chamado 1 vez em 2 requisições); pedido de
+  outro usuário → 404; status alheio → 404; pedido de 73h → 409 e `cancelled`.
+
+### Fase 6: Configuração, erros e limites
+
+**Status**: ⬜ Pendente
+**Objetivo**: o servidor recusa subir mal configurado e responde cada erro com o
+status certo. (S-I13, S-I16, S-I17, S-M8, S-M15, S-M16, S-M17, S-D7)
+**Dependências**: Fase 5.
+
+**Tarefas**:
+- [ ] T601 `server/src/config/env.js` *(novo)*: carrega o `dotenv` uma vez, exige
+  `DATABASE_URL`, `JWT_SECRET`, `CLIENT_URL`, `API_URL`, `MP_ACCESS_TOKEN`,
+  `MP_WEBHOOK_SECRET` (fora de `NODE_ENV=test`) e encerra com a lista do que falta.
+  Exporta `TRUST_PROXY`. Os outros `dotenv.config()` (`server.js`,
+  `config/mercadopago.js`, `db/seed.js`) saem.
+- [ ] T602 `server/app.js`: `require('./src/config/env')` no topo;
+  `app.set('trust proxy', env.TRUST_PROXY)`; remove `express.urlencoded`; rate-limit
+  em `/api/payments` (exceto webhook) e em `POST /api/orders`.
+- [ ] T603 `server/src/middleware/errorHandler.js`: `P2002` → 409, `P2025` → 404,
+  `P2003` → 422, erro do SDK do MP → 502 com mensagem genérica. Log com `err.code` e
+  `err.message`, sem os argumentos da query.
+- [ ] T604 `server/server.js`: graceful shutdown (`SIGTERM`/`SIGINT` → `server.close`
+  + `prisma.$disconnect`) e log sem a marca cravada.
+- [ ] T605 `.env.example`: `NODE_ENV=`, `PORT=`, `API_URL=` (`DATABASE_URL_TEST` já entrou na Fase 0),
+  `TRUST_PROXY=`, `ADMIN_EMAIL=`, `ADMIN_PASSWORD=`; `MP_PUBLIC_KEY` sai.
+- [ ] T606 Testes: `server/test/errors.test.js` (slug duplicado → 409; id inexistente
+  → 404) e `env.test.js` (variável faltando lista o nome).
+
+**Fim da trilha D**: suíte inteira + smoke e2e + um ciclo real em sandbox do MP
+(pedido → Pix → aprovação no painel do MP → webhook → estoque), se houver credencial
+de teste no `.env`. Senão, o ciclo roda com o webhook simulado, e isso fica dito.
+
+### Fase 7: Conta e sessão
+
+**Status**: ⬜ Pendente
+**Objetivo**: CRUD de produtos e troca de senha funcionam; sessão expirada encerra de
+verdade; o login devolve o usuário de onde veio.
+(P-C1, P-C2, K-I1, K-I5, P-I10, P-M14, P-M16, K-M18)
+**Dependências**: Fase 6.
+
+**Tarefas**:
+- [x] T701 Feita na Fase 1b (T1b06).
+- [ ] T702 `server/src/routes/authRoutes.js` + `controllers/authController.js`:
+  `PUT /password` com auth, `currentPassword` obrigatória, `newPassword` mínimo 6.
+  Senha atual errada → 422 `{ field: 'currentPassword' }`; sucesso → 204.
+- [ ] T703 `client/src/services/authService.js`: `changePassword(current, next)`.
+  `client/src/pages/Account/Account.jsx` usa o service e marca o campo pelo `field`
+  da resposta.
+- [ ] T704 `client/src/services/api.js`: 401 de qualquer rota autenticada (exceto
+  `/auth/login` e o `/auth/me` do boot) → `clearUser()`, `clearLocal()`, um toast
+  "Sessão expirada".
+- [ ] T705 `client/src/hooks/useAddToCart.js` e `components/cart/CartDrawer/CartDrawer.jsx`:
+  login com `?redirect=` da rota atual.
+- [ ] T706 `client/src/pages/Login/Login.jsx`: `redirect` só se começar com `/` e não
+  com `//`; o link de cadastro leva o `redirect`. `Register/Register.jsx` respeita o
+  `redirect`.
+- [ ] T707 `client/src/App.jsx`: só 401 no `getMe` desloga; rede ou 500 mantém o estado
+  e mostra a tela de erro do boot.
+- [ ] T708 Testes: (modal com categorias já coberto na Fase 1b)
+  `server/test/auth.test.js` (senha atual errada → 422; certa → login novo funciona),
+  `api.test.js` (401 em `/cart` limpa a sessão), `Login.test.jsx` (`//evil` ignorado,
+  `redirect` preservado até o cadastro). No e2e: CRUD de produto no admin e "adicionar
+  sem login → login → volta ao produto".
+
+### Fase 8: Pedido retomável e retorno do Mercado Pago
+
+**Status**: ⬜ Pendente
+**Objetivo**: nenhum pagamento recusado ou interrompido deixa o cliente sem saída.
+(P-C3, P-C4, P-I1, P-I6, P-I7, P-I9, P-I11, B2)
+**Dependências**: Fase 5.
+
+**Sobreposição**: estes arquivos são das fases 11, 12 e 14 do refactor. Aqui entra só
+o comportamento; o visual continua com aquelas fases.
+
+**Tarefas**:
+- [ ] T801 `client/src/pages/Checkout/Checkout.jsx`: guarda o `orderId` criado (state
+  + `sessionStorage`); a nova tentativa paga o mesmo pedido em vez de chamar
+  `createOrder`; o `catch` mostra `err.response.data.message`; depois de criar o
+  pedido, `clearLocal()` do `cartStore`. Aceita `?pedido=<id>` para pagar um pedido
+  existente (decisão: reaproveitar o Checkout em vez de tela nova).
+- [ ] T802 `client/src/pages/PaymentPending/PaymentPending.jsx`: sem `pixData`, lê
+  `external_reference` da URL e busca o pedido (`GET /orders/:id`). Com Pix salvo e
+  válido, mostra o QR; senão mostra o status e o link para Meus pedidos. O contador
+  usa `expirationDate`. O polling lê status de pedido e para em qualquer status
+  terminal. Corrige o B2 (`navigate` com `?external_reference=`).
+- [ ] T803 `client/src/pages/PaymentFailure/PaymentFailure.jsx`: "Tentar novamente" →
+  `/checkout?pedido=<external_reference>`, não `navigate(-1)`.
+- [ ] T804 `client/src/pages/Orders/Orders.jsx`: botão "Pagar" em pedido pagável →
+  Pix salvo válido abre o `PaymentPending`; senão `/checkout?pedido=<id>`.
+- [ ] T805 Testes: `PaymentPending.test.jsx` e `Orders.test.jsx` (retorno sem state,
+  polling que para, "Pagar" só em pedido pagável). No e2e: checkout Pix com o MP
+  mockado no servidor e recusa simulada → "Tentar novamente" paga o mesmo pedido;
+  webhook simulado aprova → tela de sucesso.
+
+### Fase 9: Pagamento configurável no servidor
+
+**Status**: ⬜ Pendente
+**Objetivo**: o desconto do Pix e o parcelamento existem de verdade e são cobrados
+pelo servidor. (K-C2, decisão 3)
+**Dependências**: Fase 5.
+
+**Tarefas**:
+- [ ] T901 `server/src/config/storeDefaults.js`:
+  `payment: { pixDiscountPercent: 0, installments: { max: 1, interestFree: 1 } }`;
+  `leadCapture.enabled: false`.
+- [ ] T902 `server/src/routes/settingsRoutes.js`: `payment.pixDiscountPercent` int 0..30;
+  `installments.max` int 1..12; `interestFree` int 1..`max`.
+- [ ] T903 `server/src/services/pricing.js` *(novo)*: `priceForMethod(order, method, payment)`
+  em centavos. O desconto incide sobre o subtotal, não sobre o frete. Devolve
+  `{ discount, totalAmount }`. `toCents` passa a ser exportado de `shipping.js`.
+- [ ] T904 `server/src/controllers/paymentController.js`: `createPix` e
+  `createPreference` gravam `discount`/`totalAmount` antes de cobrar; a preference
+  limita `payment_methods.installments` a `installments.max`.
+- [ ] T905 Testes: `server/test/pricing.test.js`. 5% em R$ 200 + frete R$ 15 →
+  R$ 205; trocar de Pix para cartão no mesmo pedido volta a R$ 215; 0% não muda nada.
+
+### Fase 10: Painel e vitrine honesta
+
+**Status**: ⬜ Pendente
+**Objetivo**: o lojista liga e desliga desconto e parcelamento, e nenhum texto da loja
+promete o que as configurações não sustentam. (K-C1, K-C2, K-M31, P-I3)
+**Dependências**: Fase 9.
+
+**Tarefas**:
+- [ ] T1001 `client/src/pages/admin/AdminSettings/AdminSettings.{jsx,css}`: cartão
+  "Pagamento" (desconto do Pix em %, parcelas máximas, parcelas sem juros), com o
+  mesmo padrão de erro por campo dos outros cartões.
+- [ ] T1002 `client/src/utils/installments.js` *(novo)*: `installmentLabel(price, payment)`
+  → `null` quando `max === 1`; conta em centavos e arredonda a parcela para cima.
+- [ ] T1003 `client/src/components/home/FAQ/FAQ.jsx`: a resposta de pagamento é
+  montada a partir de `payment`; sem desconto, sem menção a desconto.
+- [ ] T1004 `ProductCard.jsx`, `TrustBar.jsx`, `Footer.jsx`, `ProductDetail.jsx`: "12x"
+  vem do `installmentLabel`. Na PDP, só a linha do parcelamento: o resto é da Fase 11
+  do refactor.
+- [ ] T1005 `client/src/components/home/ExitPopup/ExitPopup.jsx`: copy sem "enviado
+  para o seu e-mail" (o texto novo é aprovado pelo usuário na execução); recusa sem
+  confirmshaming. Atualizar o `ExitPopup.test.jsx`, que hoje trava a copy antiga.
+- [ ] T1006 Testes: `installments.test.js`, caso novo no `AdminSettings.test.jsx`, FAQ
+  e ProductCard sem "12x" com `max = 1`. No e2e: ligar 5% no painel → o Pix do
+  checkout mostra o valor com desconto.
+
+**Fora do escopo**: captura de lead com envio real de cupom (Estágio G, novo G10).
+
+### Fase 11: Reconciliar o plano de refactor
+
+**Status**: ⬜ Pendente
+**Objetivo**: o plano de refactor volta a descrever o código real.
+**Dependências**: nenhuma. É só documentação e pode rodar a qualquer momento.
+
+**Tarefas**:
+- [ ] T1101 `docs/plans/20260928163604-refactor-frontend-plan.md`: riscar os itens já
+  resolvidos (seções "já resolvidos" dos dois relatórios do cliente); corrigir as linhas
+  deslocadas; trocar `storeConfig` por `settingsStore` em "Convenções"; remover a regra
+  de 5 arquivos por fase.
+- [ ] T1102 Mesmo arquivo: somar às fases 11 a 16 os itens com "fase sugerida" dos
+  relatórios que este plano não absorveu (P-I2, P-I4, P-I5, P-I12 a P-I18, K-I2, K-I3,
+  K-I4, K-I6, K-I7 e os menores). Com o limite de arquivos revogado, avaliar juntar
+  fases do refactor.
+- [ ] T1103 Mesmo arquivo, Fase 17: incluir o `App.jsx` (remover o `RouteTransition`);
+  tirar o `package-lock.json` inexistente da raiz (o `.md` e o `node_modules/` já
+  saem na Fase 1 deste plano); `Payment{Success,Failure}.css` só depois da 12.
+- [ ] T1104 Mesmo arquivo, Estágio G: G2, G3 e G4 parcialmente absorvidos (dizer o que
+  sobrou); G5 ganha o e2e; novos G10 (leads com cupom real) e G11 (reserva de
+  estoque). Nas decisões vinculantes, registrar que "frontend primeiro" foi revogada
+  para dinheiro em 2026-12-05.
+
+## Checklist mestre
+
+- [x] Fase 0 — Ferramentas de teste
+- [x] Fase 1 — Repositório honesto
+- [x] Fase 1b — Upload de fotos de produto
+- [ ] Fase 2 — Borda da API
+- [ ] Fase 3 — Enum e máquina de estados
+- [ ] Fase 4 — Webhook
+- [ ] Fase 5 — Criação de pagamento
+- [ ] Fase 6 — Configuração, erros e limites
+- [ ] Fase 7 — Conta e sessão
+- [ ] Fase 8 — Pedido retomável
+- [ ] Fase 9 — Pagamento configurável no servidor
+- [ ] Fase 10 — Painel e vitrine honesta
+- [ ] Fase 11 — Plano de refactor reconciliado
+- [ ] Depois: fases 11 a 17 do refactor, Estágio G, roadmap (`roadmap/`)
+
+## Esclarecimentos
+
+Decididos com o usuário em 2026-12-05 (brainstorm): ordem dinheiro primeiro, pedido
+retomável, promessas configuráveis, Vitest + supertest no servidor, só assets
+neutros, `CLAUDE.md` continua apagado. Na revisão do mesmo dia: sem limite de
+arquivos por fase; o agente roda node/npm (fnm) e verifica de ponta a ponta.
+
+Decididos neste plano por recomendação, **a confirmar pelo usuário**:
+1. Desconto do Pix calculado na criação do pagamento (`pricing.js`), não na do pedido.
+2. Testes do servidor contra Postgres real (`loja_test`).
+3. Pedido pagável expira em 72h, de forma preguiçosa.
+4. Um único status de revisão (`stock_review`) para falta de estoque e valor divergente.
+5. Playwright em `e2e/` (pacote próprio na raiz) para a verificação ponta a ponta.

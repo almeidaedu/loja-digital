@@ -1,3 +1,11 @@
+---
+title: "Refactor da Loja — Plano Consolidado"
+type: refactor
+status: active
+date: 2026-09-28
+phased: true
+---
+
 # Refactor da Loja — Plano Consolidado
 
 Sucessor do `.md` da raiz (plano de redesign nunca executado), re-baselinado contra o

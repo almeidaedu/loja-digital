@@ -1,0 +1,111 @@
+# Revisão do client (fora de `src/pages`): componentes, hooks, store, services, router, estilos, testes e config
+
+Escopo: `client/src/{components,hooks,store,services,router,styles,test,constants,utils}`, `App.jsx`, `main.jsx`,
+`vite.config.js`, `eslint.config.js`, `index.html`, `package.json`. Só leitura. Não rodei npm, lint nem testes, então
+nada aqui foi observado rodando: é análise estática (G-01).
+
+Linhas conferidas no estado atual do disco (branch `feat/sdk`).
+
+---
+
+## Crítico
+
+| # | arquivo:linha | defeito | cenário de falha | fase sugerida |
+|---|---|---|---|---|
+| C1 | `components/home/ExitPopup/ExitPopup.jsx:20-27` | O submit não manda o e-mail para lugar nenhum: nada de service, nada de API. Só mostra o toast "Seu cupom de {discount} foi enviado para o seu e-mail!" e fecha. O `ExitPopup.test.jsx:129-142` trava esse comportamento como correto | O visitante deixa o e-mail, recebe a confirmação e nunca recebe cupom (que nem existe). O lead se perde. É a mesma "promessa sem dado por trás" que as fases 8b e 9a tiraram do Hero e dos depoimentos | nova (antes da 16). Opções: endpoint de lead + cupom real, ou desligar `leadCapture` por padrão e trocar a copy por algo que não prometa envio |
+| C2 | `components/home/FAQ/FAQ.jsx:23` (item "formas de pagamento") | "Pix (5% de desconto)" e "até 12x sem juros" estão cravados. O servidor não tem desconto de Pix nenhum (`grep discount server/src` só acha o `leadCapture`). `Benefits.jsx:14` e as respostas do FAQ ainda prometem "até 24h" e "troca grátis em 30 dias" sem nenhuma configuração por trás | O cliente escolhe Pix esperando 5% a menos e paga o preço cheio. Oferta anunciada obriga o fornecedor (CDC art. 30). Num template revendável, cada lojista herda promessas que não fez | nova (mesmo critério de honestidade da 8b/9a). Desconto de Pix e parcelamento como campos das configurações (S), ou sair do texto |
+| C3 | `.gitignore` da raiz (linha `public`) | O padrão `public` ignora `client/public/` inteiro: `git ls-files client/public` volta vazio. O seed (`server/src/db/seed.js:89+`) aponta para `/images/products/...`, que só existe na máquina do Eduardo | Um clone novo (outro cliente do template, CI, deploy) sobe sem nenhuma imagem de produto e sem favicon. O `index.html:8` já pede um `/favicon.svg` que não existe nem localmente | nova (G, junto do item de lockfile/CI) |
+
+## Importante
+
+| # | arquivo:linha | defeito | cenário de falha | fase sugerida |
+|---|---|---|---|---|
+| I1 | `services/api.js:10-21` | O interceptor só limpa a sessão em 401 de rota `/auth/`. O `middleware/auth.js:15` do servidor responde 401 "Sessão expirada" em `/cart`, `/orders` e `/payments`, e nesses casos a store continua `isAuthenticated: true`. O carrinho também não é limpo | Aba aberta além da validade do JWT: o Header mostra o avatar, o `ProtectedRoute` libera o `/checkout`, o drawer mostra o carrinho antigo, e toda ação falha com toast "Sessão expirada". O usuário não tem como sair disso sem recarregar | nova (13, Auth, é a dona natural). 401 de qualquer rota autenticada → `clearUser()` + `clearLocal()` + toast, e o guard leva ao login com `redirect` |
+| I2 | `App.jsx:70` + `hooks/useExitIntent.js:27` | O `ExitPopup` monta no nível do App, então vale para **todas** as rotas: `/checkout`, `/pagamento/pendente` (QR do Pix) e `/admin/*`. E o timer de 30s "do mobile" também dispara no desktop: `mousemove` não está em `INTERACTION_EVENTS`, então quem só lê com o mouse parado recebe o popup | O cliente está copiando o código Pix e o mouse sobe até a barra de abas: abre "Espera! 10% OFF" por cima do pagamento. O admin editando produto leva o mesmo popup | nova (16). Gate por rota (só vitrine: `/`, `/produtos*`) e timer só com `pointer: coarse` |
+| I3 | `components/home/ProductCard/ProductCard.jsx:47-49` | Não há trava enquanto a requisição está em voo. O `disabled={added}` só vale depois do sucesso | Duplo clique em "Adicionar ao Carrinho" manda dois `POST /cart/items`, o carrinho fica com 2 unidades e aparecem dois toasts | 11 (o `useAddToCart` é compartilhado com a PDP). Estado `pending` no hook ou no card, e `Button loading` |
+| I4 | `store/cartStore.js:26`, `hooks/useAddToCart.js:17`, `ProductCard.jsx:48` | O tamanho padrão é `'M'`, escondido em dois lugares. O card adiciona sempre "M", sem saber se o produto tem grade ou se o M tem estoque | Acessório sem tamanho entra no carrinho como "M". Camisa sem M em estoque dá "Estoque insuficiente" vindo do card, e o cliente não entende por quê. O `ProductCard.test.jsx:82` crava `'M'` como esperado | 11. Card sem tamanho leva para a PDP; o default sai da store |
+| I5 | `hooks/useAddToCart.js:20`, `components/cart/CartDrawer/CartDrawer.jsx:51` | Visitante sem login vai para `/login` **sem** `?redirect=`, embora o `Login.jsx:13` já leia esse parâmetro | Visitante na PDP clica em adicionar, faz login e cai na Home: perdeu o produto. "Entrar para Finalizar" no drawer devolve para `/`, não para o checkout | 13 |
+| I6 | `components/layout/Header/Header.jsx:294-312` | O dropdown usa `role="menu"`/`menuitem`, mas não tem navegação por setas, não leva o foco para o primeiro item ao abrir e o Tab sai dele normalmente. É o padrão ARIA de menu prometido e não cumprido | Usuário de leitor de tela ouve "menu", tenta as setas e nada acontece. O certo é trocar para padrão de disclosure (lista de links com `aria-expanded`) ou implementar o roving focus | 14 (shell) ou 16 |
+| I7 | `components/home/ProductCard/ProductCard.test.jsx:59` | `queryByText(/^De /)` nunca casa: a Testing Library normaliza o texto do `.sr-only` para `"De"`, sem o espaço final. O teste do lado (`:65`) acha justamente `getByText('De')`. A asserção negativa é vazia | O teste de regressão do "preço comparado como texto" (10a) passa mesmo com o bug de volta | 11 (dono do card). Trocar por `queryByText('De')` |
+| I8 | `components/ui/RouteTransition/RouteTransition.jsx` + `.css` | **Não está morto** (ver a seção de desatualizados). Está montado em `App.jsx:12,64`. É uma barra de progresso falsa: aparece 1s em toda troca de pathname, sem relação com carregamento, anima `width` com `@keyframes`, usa o alias `--accent-green` e não chama `useReducedMotion`. Com reduced-motion, a regra global reduz a animação a 0,01ms e a barra fica estática em 100% por 1s | Toda navegação, até `/admin`, pisca uma barra verde no topo que não mede nada. E deletar os arquivos na Fase 17 como está no plano quebra o build | 17, mas a fase precisa incluir `App.jsx` (remover import e uso) |
+
+## Menor
+
+| # | arquivo:linha | defeito | cenário de falha | fase sugerida |
+|---|---|---|---|---|
+| M1 | `components/home/TrustBar/TrustBar.css:36` | `font-family: 'Barlow Condensed'` é fonte que o projeto não carrega (o mesmo achado do H6 para Benefits e UrgencyBanner, mas este ficou para trás). O arquivo também usa `--bg-card` e `--text-muted` (aliases) e `rgba(255,255,255,…)` cravado (`:3,4,48`) | Fallback para `sans-serif` genérico, diferente do resto da página. O TrustBar não está em nenhuma fase | 16 (adicionar `TrustBar.css`) |
+| M2 | `components/layout/Footer/Footer.css` (15 usos de alias: `:3,12,28,32,45,60,65,77,82,103,114,115,118,121`; hex `:43,44,126`; `rgba` `:127`) | A Fase 16 lista só o `Footer.jsx`. O CSS do Footer é o maior consumidor restante de aliases legados no escopo, e ainda tem `px` cravado (`padding: 60px 0 30px`, `gap: 48px`) | Sem isso a Fase 16 fecha e o Footer continua fora dos tokens | 16 (adicionar `Footer.css`) |
+| M3 | `components/layout/Footer/Footer.jsx:13` | O link "Ofertas" aponta para `/produtos?oferta=1`, mas ninguém lê `oferta` (`grep` em `src` volta vazio) | O clique abre o catálogo inteiro, sem filtro | 16 |
+| M4 | `components/layout/Footer/Footer.jsx:16-28` | 7 links para rotas que não existem (já no plano, 12/16). Além disso, "Categorias" (`:8`) e "Produtos" (`:9`) levam ao mesmo `/produtos` | Os 7 caem no 404 em branco. Os dois links iguais confundem | 12 / 16 (já previsto; confirmado) |
+| M5 | `components/layout/Footer/Footer.jsx:55-57`, `:30-37`; `Hero.jsx:38-44`; `Benefits.jsx:10-30`; `FAQ.jsx:5-28`; `Testimonials.jsx:8-27` | Copy de nicho cravada num template revendável: "O melhor do futebol…", "Camisas oficiais dos maiores clubes", selos de pagamento (AMEX, BOLETO, 12x) e grade "infantil ao G4" | Cliente de outro segmento herda texto de loja de camisa de futebol | G7 |
+| M6 | `components/layout/Header/Header.css:12,23` + `Footer.jsx:52` | `.logo` sem prefixo é **definida** no `Header.css` (a convenção só permite isso no `globals.css`) e usada também pelo Footer, que depende dela e a sobrescreve com `.footer-brand .logo` | O Footer herda regras do Header. Mexer no logo do Header muda o do Footer | 16 (`.header-logo` / `.footer-logo`) |
+| M7 | `components/layout/Header/Header.jsx:210,255,269,275,282-291,322,337,343` | Classes sem prefixo em JSX e CSS: `.nav-link`, `.active`, `.open`, `.hamburger`, `.cart-btn`, `.cart-count` (o prefixo `cart-` é do CartDrawer), `.user-*`, `.mobile-nav*`. O hamburger depende de `:nth-child` (`Header.css:232-234`, G-08) | `.active`/`.open` são nomes genéricos o bastante para colidir com qualquer CSS futuro carregado depois | 16 |
+| M8 | `components/layout/Header/Header.jsx:338-340` | O menu mobile anima `height` (0 → auto), sem o comentário de exceção que o FAQ e o FreteBar têm | Fere a regra de só animar transform/opacity sem justificativa registrada | 16 (documentar a exceção ou trocar por `clip-path`/`scaleY` + opacity) |
+| M9 | `components/layout/Layout.css:31,58-66`, `Layout.jsx:31,44,50` | `.chrome`, `.wpp-float` e `.wpp-label` sem prefixo. Entrada do botão com `@keyframes fadeIn` CSS e atraso de 2s (`Layout.css:44`), onde a regra pede spring do motion | Inconsistente com a convenção. O hex do WhatsApp (`:38-39`) está documentado como intencional | 16 |
+| M10 | `components/cart/CartItem/CartItem.jsx:47` | O placeholder de imagem ainda é o `ShirtIcon`, que é o cabide (`Checkroom`). O H6 trocou no `ProductCard` por `ImagePlaceholderIcon` e esqueceu este | Item sem foto no carrinho mostra um cabide | 11 ou 16 |
+| M11 | `components/cart/CartItem/CartItem.jsx:96` | Total da linha em float (`parseFloat(price) * quantity`), enquanto o `useFreteProgress` e o servidor contam em centavos (S5) | Preço como 33,03 × 3 pode mostrar centavo diferente do subtotal do drawer. É só exibição, mas são duas contas | 11 |
+| M12 | `components/cart/CartItem/CartItem.jsx:57`, `CartItem.css:80-115` | `badge badge--green` global (ainda redefinido em 4 CSS de página, então a cor muda conforme a rota visitada) e `.qty-stepper`/`.qty-count` sem prefixo, além do `.qty-btn` já listado. `:first-child`/`:last-child` em `.qty-btn` (`CartItem.css:98,102`, G-08) | A cor do badge de tamanho varia com a ordem de navegação até as fases 14/15 | 11 |
+| M13 | `components/ui/Modal/Modal.jsx:38-44` + `CartDrawer.jsx:40-49` | Cada overlay registra o próprio `keydown` Escape no `document`, sem pilha | Com o drawer aberto e o ExitPopup por cima (I2 torna isso possível), um Escape fecha os dois | 16 (uma pilha de overlay no `uiStore` ou `stopPropagation` no do topo) |
+| M14 | `components/ui/Modal/Modal.jsx:77-85` | O botão X chama `onClose` direto e ignora `dismissible={false}`, que só vale para Escape e scrim | Um modal "não dispensável" (confirmação obrigatória) fecha pelo X | 15 (primeiro consumidor real com `dismissible`) |
+| M15 | `components/ui/Button/Button.jsx:40-46` | Na variante link (`to`/`href`), "desabilitado" é só `aria-disabled` + `tabIndex=-1`. O `onClick` e a navegação continuam ativos | `<Button to="/checkout" disabled>` navega no clique de mouse. Ainda não há consumidor assim, mas a API promete o contrário | 16 (`onClick` com `preventDefault` quando `isDisabled`) |
+| M16 | `components/ui/Toast/Toast.jsx` + `store/uiStore.js:38` | O toast some no tempo dele mesmo com o mouse em cima ou o foco no botão de fechar, e não pausa | Erro de 7s some enquanto a pessoa ainda lê (WCAG 2.2.1) | 16 |
+| M17 | `store/settingsStore.js:15-23` + `App.jsx:41-52` | O `load()` não protege a ordem das respostas. No StrictMode o effect roda duas vezes: dois `GET /settings`, dois `getMe` e dois `fetchCart` | Se a primeira chamada falhar depois de a segunda ter dado `ready`, o `status` volta a `error` e a loja inteira desmonta para a BootScreen (dev e, em produção, num retry concorrente) | 16 |
+| M18 | `App.jsx:51` | Qualquer falha do `getMe` (500, rede) vira `clearUser()`, igual a um 401 | Servidor oscila no boot: o usuário com cookie válido é tratado como deslogado, e o `ProtectedRoute` manda para o login | 13 |
+| M19 | `components/home/ProductGrid/ProductGrid.jsx:23-28` | Na falha, toast e seção "Mais Vendidos" com grade vazia. A `Categories`, irmã dela, some na falha (8a) | A Home fica com um título solto sobre um vazio | 16 |
+| M20 | `components/home/Categories/Categories.jsx:14-19` | O effect não tem `cancelled` (o `ProductGrid` tem) | `setState` depois de desmontar. É inofensivo no React 18, mas o padrão fica inconsistente | 16 |
+| M21 | `components/ui/Rating/Rating.jsx:131` + `ProductCard.jsx:95` | `rating` nulo/ausente vira 0 e renderiza 5 estrelas vazias, "0,0 de 5 estrelas" | Produto novo, sem avaliação, parece produto mal avaliado | 11 (sem nota, sem `Rating`) |
+| M22 | `Hero.jsx:63`, `UrgencyBanner.jsx:31` | `<Button href="#produtos">` é âncora nativa: a navegação entra no history como POP e passa por fora do router. `#produtos` não está no `HASH_TO_KEY` do Header | Funciona por acaso (o browser rola), mas foge do `useScrollRestoration` e do lock do spy | 16 (junto do scroll-spy) |
+| M23 | `components/home/TrustBar/TrustBar.jsx:34` | Os separadores são `<li aria-hidden>` dentro da `<ul>` | O leitor de tela anuncia "lista, 9 itens" para 5 itens | 16 (separador em CSS, `::before`) |
+| M24 | `styles/globals.css:202-206` | `:focus-visible` aplica `border-radius` ao **próprio elemento**, não ao contorno | Elemento sem radius declarado ganha canto arredondado só quando focado. O efeito é sutil hoje porque os componentes declaram o radius depois, mas é um efeito colateral global | 16 |
+| M25 | `styles/globals.css:576,644,653-654` | Hex cravado: `#1e1e1e` (shimmer), `#fff` (`.modal-close:hover`), `#333`/`#555` (scrollbar). `transition: all` em `:352` (`.btn-ghost`) e `:639` (`.modal-close`). O shimmer anima `background-position` | Fora dos tokens e da regra transform/opacity | 16 (`#fff` e `:639` somem com o `.modal-close` na 17) |
+| M26 | `styles/globals.css:32` | O comentário diz "Estágio F remove" os aliases. O plano não tem Estágio F | Ninguém é dono da remoção. Restam 51 `--accent-green`, 67 `--text-muted` e 74 `--font-condensed` no projeto | 16/17 (nomear a fase dona) |
+| M27 | `services/cartService.js:7-8` | `removeItem` e `clearCart` devolvem a resposta do axios; todos os outros métodos devolvem `r.data` | Quem passar a ler o retorno recebe `{ data, status, … }` em vez do payload | 16 |
+| M28 | `components/home/Categories/Categories.jsx:22,47` | A API de categorias devolve `product_count` (snake_case), e a de produtos devolve camelCase (`imageUrl`, `reviewCount`, `categoryName`) | É o mesmo tipo de descompasso que escondeu o `flagEmoji` por meses (8a) | G (contrato da API) |
+| M29 | `hooks/useScrollRestoration.js:47-48` | O comentário diz que `page` do catálogo é state local e que "quem rola é a Fase 10". Desde a 10b a página está na URL (`?page=`) | O comentário mente sobre o fluxo. Paginação (mesmo pathname) segue sem passar pelo hook, e quem rola é o `ProductListing.jsx:23` | 16 |
+| M30 | `test/setup.js` + `store/uiStore.js:9-10` | `nextId` e o `Map` de timers são de módulo. Os testes zeram `toasts` com `setState`, mas os `setTimeout` continuam vivos. O `ProductCard.test.jsx:76,87` substitui `addItem` da store e nunca restaura | Timer de um teste dispara `removeToast` dentro do seguinte, o que dá flake em potencial quando alguém contar toasts com espera longa | 16 (`afterEach` limpando timers / helper `resetUiStore`) |
+| M31 | `components/home/ExitPopup/ExitPopup.jsx:55,60` | `btn-primary` legado em vez de `ui/Button`. "Não, prefiro pagar mais caro" é confirmshaming | Padrão manipulativo na recusa | junto de C1 |
+| M32 | `index.html:6-8`, `package.json:2` | `<title>` e `description` com "CAMPO CHEIO" e "camisas de futebol" cravados. O favicon aponta para um arquivo que não existe. O nome do pacote é `campo-cheio-client` | É o que buscador e prévia de link leem, para qualquer cliente do template. Favicon 404 em toda página | G7 (título/descrição no build por cliente); o favicon pode entrar já |
+| M33 | `eslint.config.js` | Não há guarda automática para as regras do `gotchas.md`. Um `no-restricted-syntax` pegaria `JSXOpeningElement[name.name='svg']` e literal com emoji, e um stylelint pegaria hex fora do `globals.css` | As regras dependem de `grep` manual a cada fase; a 16 é o último ponto de varredura | 16 (junto do `--max-warnings 0`) |
+
+## Código morto
+
+Cada item foi conferido por `grep` em `client/src` inteiro (páginas inclusive).
+
+| # | arquivo:linha | defeito | cenário de falha | fase sugerida |
+|---|---|---|---|---|
+| D1 | `components/ui/Icons.jsx:14` (`GridViewIcon`), `:27` (`SecurityIcon`) | Sem nenhum consumidor | Peso de import sem uso | 17 |
+| D2 | `components/ui/StatusBadge/StatusBadge.jsx` | Primitiva da Fase 2 com **zero** imports (G-10). Orders e AdminOrders seguem com badge próprio | Duas implementações de status; o `constants/orderStatus.js` só é lido por ela | 14 (adotar no Orders) / 15. Se nenhuma das duas adotar: 17 |
+| D3 | `store/cartStore.js:9` (`setItems`), `:6-7` (`isLoading`, `error`: escritos, nunca lidos), `:49-52` (`clear`) → `services/cartService.js:8` (`clearCart`) | Ações e estado sem consumidor | API morta numa store que vai virar SDK | 16 |
+| D4 | `hooks/useScrollAnimation.js` + `globals.css:556-565` (`.animate-on-scroll`) | Confirmado sem consumidor | — | 17 (já previsto) |
+| D5 | `globals.css:598-646` (`.modal-overlay`, `.modal-box`, `.modal-close`) | Único consumidor é `AdminProducts.jsx:390-392`. O `@keyframes fadeInUp` (`:542`) **não** fica morto junto: `Login.css:18` e `Register.css:18` também usam | Apagar o keyframe com o modal quebra a entrada de Login/Cadastro | 17, depois da 15 (e o `fadeInUp` só depois da 13) |
+| D6 | `globals.css:38,39` (`--accent-green-glow`, `--accent-red`) | Aliases com zero consumidores | — | 16 |
+| D7 | `.md` na raiz (55 KB, o plano antigo) | O `refactor-plan.md:3` se declara sucessor dele, e ele não está na lista da 17 | Documento obsoleto na raiz, competindo com o plano | 17 (adicionar) |
+| D8 | `node_modules/` na raiz (só `motion`, `framer-motion`, `motion-dom`, `motion-utils`, `tslib`), sem `package.json` | Sobra de um `npm i motion` rodado na raiz em vez de no `client/` | Módulo fantasma pode ser resolvido por engano por ferramentas que sobem diretório | 17 (adicionar; é ignorado pelo git, então é limpeza local) |
+
+---
+
+## Itens do plano já resolvidos ou desatualizados
+
+| Item do plano | Situação real |
+|---|---|
+| Fase 17: deletar `RouteTransition.*` como morto | **Desatualizado e perigoso.** Está importado e renderizado em `App.jsx:12` e `:64`. Deletar só os arquivos quebra o build. A fase precisa incluir `App.jsx` (ver I8) |
+| Fase 17: `package-lock.json` da raiz | **Não existe** na raiz. Existe `client/package-lock.json`, que o `*-lock.json` do `.gitignore` deixa fora do git (decisão do Estágio G, já anotada no T1). O que sobra de lixo na raiz é `node_modules/` órfão e o `.md` (D7, D8) |
+| Fase 17: `Payment{Success,Failure}.css` | Ainda vivos: importados em `PaymentSuccess.jsx:6` e `PaymentFailure.jsx:3`. Só ficam mortos depois da Fase 12. A ordem do grafo cobre isso, mas a tabela da 17 os trata como mortos já |
+| SVG inline `Footer.jsx:55` (Fase 16) | ✅ Resolvido na S5: `WhatsAppIcon` em `Footer.jsx:65` |
+| `5511999999999` em `Footer.jsx:50` (Fase 16) | ✅ Resolvido na S5: `settings.contact.whatsapp` (`Footer.jsx:41,60`) |
+| Footer "marca e WhatsApp cravados" (H6, 12/16) | ✅ Marca e WhatsApp vêm das configurações. Continuam pendentes os 7 links mortos e "Categorias" → `/produtos` (M4), e o "Ofertas" sem filtro é novo (M3) |
+| Fase 16: `UrgencyBanner.css` | Parece resolvido na 9b: 56 linhas, só tokens, sem fonte cravada. Nada pendente visível. Confirmar o que a 16 ainda pretendia aqui ou riscar |
+| Fase 16: `Countdown.jsx` | Reescrito na 9b (só apresenta, bloco de dias, `role="timer"`). Nada pendente visível. O resto menor está no `Countdown.css` (`font-size: 2.5rem`, `min-width: 76px` cravados) |
+| Fase 16: `ProductGrid.css` | Resolvido na 10b: 19 linhas, tokens, sem `.skeleton`. Nada pendente |
+| `.animate-on-scroll` em `globals.css:506-515` | As linhas mudaram: agora `globals.css:556-565` |
+| `.modal-overlay`/`.modal-box` em `globals.css:548-580` | Agora `globals.css:598-646`, e o `.modal-close` (`:624-646`) vai junto. O consumidor continua sendo `AdminProducts.jsx:390-392` |
+| 404 em branco, `AppRouter.jsx:58` (Fase 12) | Confirmado, agora em `AppRouter.jsx:60-62` |
+| Tela "ACESSO RESTRITO" com `style` inline, `--text-muted` e `btn-primary` (Fase 12) | Confirmado em `AdminRoute.jsx:16-39` |
+| Spinner com `style` inline (Fase 16) | Confirmado em `ProtectedRoute.jsx:14-15`, mais 16 `className="spinner"` no projeto |
+| Bundle sem `lazy()` (Fase 16) | Confirmado: `AppRouter.jsx:7-23`, todos os imports estáticos, inclusive o admin |
+| `.highlight` sem prefixo no FreteBar (Fase 16) | Confirmado em `FreteBar.jsx:13,20` e `FreteBar.css:20` |
+| Scroll-spy preso em "Categorias" (Fase 16) | Confirmado: `Header.jsx:13-17` só observa `faq`, `prova-social` e `categorias` |
+| Estrelas à mão no Testimonials, `ui/Rating` não adotado (Fase 11) | Confirmado em `Testimonials.jsx:44-57` (componente `Stars` local, arredonda para estrela inteira) |
+| "12x sem juros" cravado (G) | Confirmado em `ProductCard.jsx:109`, `TrustBar.jsx:17` e também no FAQ (`FAQ.jsx:23`) e nos selos do Footer (`Footer.jsx:36`), que o plano não lista |
+| `.qty-btn` colidindo (Fase 11) | Confirmado (`CartItem.css:85`, `ProductDetail.css:177`). `.qty-stepper` e `.qty-count` também não têm prefixo (M12) |
+| Fases "sem verificação no navegador" (7a, 7b, H2-H5, 8a, 8b, 9a) | Fora do que dá para checar estaticamente. Continuam em aberto no `Progresso` |
